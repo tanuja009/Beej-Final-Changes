@@ -747,12 +747,58 @@ const App = {
     return `<td>${first || '—'}</td><td>${j(d.secondChoice)}</td><td>${j(d.thirdChoice)}</td>`;
   },
 
+  // One round (sunburst) chart for demand: inner ring = seed, middle ring = crop, outer ring = variety.
+  // Slice size = quantity demanded by all societies (Quintal). crops: [{crop, demand, varieties:[{name, qty}]}], highest demand first.
+  _demandChart(crops, seedName) {
+    const title = 'Crop, Variety and Seed Chart';
+    const total = Math.round(crops.reduce((s, c) => s + c.demand, 0) * 100) / 100;
+    if (!total) return this._chartCard(title, 'Demand by seed, crop and variety', '<div style="color:#9E9E9E;font-size:0.85rem;">No data available.</div>');
+    const palette = ['#4CAF50', '#2196F3', '#FB8C00', '#9C27B0', '#F44336', '#00ACC1', '#8D6E63', '#FFB300'];
+    const C = 130, R = [[0, 34], [38, 72], [76, 118]];   // ring radii: seed, crop, variety
+    const pt = (ang, r) => [C + r * Math.cos(ang), C + r * Math.sin(ang)];
+    const slice = (a0, a1, r0, r1, fill, tip, op) => {
+      if (a1 - a0 >= 2 * Math.PI - 1e-6) {
+        const mid = (r0 + r1) / 2;
+        return r0 === 0 ? `<circle cx="${C}" cy="${C}" r="${r1}" fill="${fill}" opacity="${op}"><title>${tip}</title></circle>`
+          : `<circle cx="${C}" cy="${C}" r="${mid}" fill="none" stroke="${fill}" stroke-width="${r1 - r0}" opacity="${op}"><title>${tip}</title></circle>`;
+      }
+      const lg = a1 - a0 > Math.PI ? 1 : 0, [x1, y1] = pt(a0, r1), [x2, y2] = pt(a1, r1), [x3, y3] = pt(a1, r0), [x4, y4] = pt(a0, r0);
+      const d = r0 === 0 ? `M${C} ${C} L${x1} ${y1} A${r1} ${r1} 0 ${lg} 1 ${x2} ${y2} Z`
+        : `M${x1} ${y1} A${r1} ${r1} 0 ${lg} 1 ${x2} ${y2} L${x3} ${y3} A${r0} ${r0} 0 ${lg} 0 ${x4} ${y4} Z`;
+      return `<path d="${d}" fill="${fill}" opacity="${op}" stroke="#fff" stroke-width="1.5"><title>${tip}</title></path>`;
+    };
+    let g = slice(-Math.PI / 2, 1.5 * Math.PI, R[0][0], R[0][1], '#1B5E20', `${seedName}: ${total} Qt demanded`, 1);
+    let ang = -Math.PI / 2;
+    crops.forEach((c, i) => {
+      const col = palette[i % palette.length], cs = c.demand / total * 2 * Math.PI;
+      g += slice(ang, ang + cs, R[1][0], R[1][1], col, `${c.crop}: ${c.demand} Qt demanded`, 1);
+      let va = ang;
+      c.varieties.forEach((v, k) => {
+        const vs = v.qty / total * 2 * Math.PI;
+        g += slice(va, va + vs, R[2][0], R[2][1], col, `${c.crop} · ${v.name}: ${v.qty} Qt demanded`, Math.max(0.45, 0.9 - k * 0.2));
+        va += vs;
+      });
+      ang += cs;
+    });
+    const centre = `<text x="${C}" y="${C - 3}" text-anchor="middle" font-size="10" fill="#fff">Seed</text><text x="${C}" y="${C + 10}" text-anchor="middle" font-size="9" fill="#C8E6C9">${total} Qt</text>`;
+    const pct = q => Math.round(q / total * 100) + '%';
+    const legend = `<div style="display:flex;align-items:center;gap:6px;font-size:0.74rem;margin-bottom:5px;padding-bottom:5px;border-bottom:1px solid #eee;"><span style="width:12px;height:12px;border-radius:3px;background:#1B5E20;"></span><b style="flex:1;">${seedName}</b><b>${total} Qt</b></div>`
+      + crops.map((c, i) => {
+        const col = palette[i % palette.length];
+        return `<div style="margin-bottom:4px;"><div style="display:flex;align-items:center;gap:6px;font-size:0.74rem;"><span style="width:12px;height:12px;border-radius:3px;background:${col};"></span><b style="flex:1;">${c.crop}${i === 0 ? ' <span style="color:#E65100;font-weight:600;font-size:0.72rem;">HIGHEST</span>' : ''}</b><b>${c.demand} Qt</b><span style="color:#9E9E9E;width:30px;text-align:right;">${pct(c.demand)}</span></div>`
+          + c.varieties.map((v, k) => `<div style="display:flex;align-items:center;gap:8px;font-size:0.68rem;color:#555;margin:1px 0 0 16px;"><span style="width:9px;height:9px;border-radius:2px;background:${col};opacity:${Math.max(0.45, 0.9 - k * 0.2)};"></span><span style="flex:1;">${v.name}</span><span>${v.qty} Qt</span><span style="color:#9E9E9E;width:30px;text-align:right;">${pct(v.qty)}</span></div>`).join('') + '</div>';
+      }).join('');
+    const topV = crops[0].varieties[0];
+    const sub = `Seed > Crop > Variety (Qt). Highest: <b>${crops[0].crop}</b> ${crops[0].demand} Qt, top variety <b>${topV.name}</b> ${topV.qty} Qt`;
+    return this._chartCard(title, sub, `<div style="display:flex;flex-direction:column;align-items:center;gap:10px;"><svg viewBox="0 0 260 260" width="150" height="150" role="img" aria-label="${title}">${g}${centre}</svg><div style="width:100%;height:120px;overflow-y:auto;">${legend}</div></div>`);
+  },
+
   // ── Dashboard charts (inline SVG, no library) ──
   _chartCard(title, subtitle, body) {
-    return `<div class="card"><div class="card-header"><div><h3>${title}</h3><div style="font-size:0.75rem;color:#757575;font-weight:400;">${subtitle}</div></div></div><div class="card-body">${body}</div></div>`;
+    return `<div class="card" style="height:100%;"><div class="card-header"><div><h3>${title}</h3><div style="font-size:0.75rem;color:#757575;font-weight:400;">${subtitle}</div></div></div><div class="card-body">${body}</div></div>`;
   },
   // Pie / donut chart. items: [{label, value, color}]
-  _pieChart(title, subtitle, items, donut) {
+  _pieChart(title, subtitle, items, donut, compact) {
     const total = items.reduce((s, i) => s + i.value, 0);
     if (!total) return this._chartCard(title, subtitle, '<div style="color:#9E9E9E;font-size:0.85rem;">No data available.</div>');
     const R = 80, C = 100, r = donut ? 48 : 0;
@@ -776,7 +822,9 @@ const App = {
       ang += sweep;
     });
     const centre = donut ? `<text x="${C}" y="${C - 2}" text-anchor="middle" font-size="26" font-weight="700" fill="#1B5E20">${total}</text><text x="${C}" y="${C + 16}" text-anchor="middle" font-size="11" fill="#757575">Total</text>` : '';
-    const legend = items.map(i => `<div style="display:flex;align-items:center;gap:8px;font-size:0.82rem;margin-bottom:6px;"><span style="width:12px;height:12px;border-radius:3px;background:${i.color};flex-shrink:0;"></span><span style="flex:1;color:#444;">${i.label}</span><b>${i.value}</b><span style="color:#9E9E9E;width:42px;text-align:right;">${Math.round(i.value / total * 100)}%</span></div>`).join('');
+    const fs = compact ? '0.74rem' : '0.82rem';
+    const legend = items.map(i => `<div style="display:flex;align-items:center;gap:6px;font-size:${fs};margin-bottom:${compact ? 4 : 6}px;"><span style="width:12px;height:12px;border-radius:3px;background:${i.color};flex-shrink:0;"></span><span style="flex:1;color:#444;">${i.label}</span><b>${i.value}</b><span style="color:#9E9E9E;width:${compact ? 32 : 42}px;text-align:right;">${Math.round(i.value / total * 100)}%</span></div>`).join('');
+    if (compact) return this._chartCard(title, subtitle, `<div style="display:flex;flex-direction:column;align-items:center;gap:10px;"><svg viewBox="0 0 200 200" width="150" height="150" role="img" aria-label="${title}">${paths}${centre}</svg><div style="width:100%;height:120px;overflow-y:auto;">${legend}</div></div>`);
     return this._chartCard(title, subtitle, `<div style="display:flex;align-items:center;gap:20px;flex-wrap:wrap;justify-content:center;"><svg viewBox="0 0 200 200" width="190" height="190" role="img" aria-label="${title}">${paths}${centre}</svg><div style="flex:1;min-width:150px;">${legend}</div></div>`);
   },
   // Column chart (vertical bars, one or more series). labels: [..]; series: [{name, color, values:[..]}]
@@ -2623,107 +2671,105 @@ const App = {
   // SCREEN 9: ADMIN DASHBOARD
   // ============================
   renderAdminDashboard() {
+    // Demand quantities across all societies (Quintal): approved, dispatched (sent, includes received) and received.
+    const adm = this.state.adminDemands, sd = this.state.demands;
+    const approvedQty = adm.reduce((s, d) => s + (d.approvedQty || 0), 0)
+      + sd.filter(d => !adm.some(a => a.id === d.id)).reduce((s, d) => s + (d.approvedQty != null ? d.approvedQty : (d.approvalStatus === 'Approved' ? d.qty : 0)), 0);
+    const ordQty = st => this.state.dispatchOrders.filter(o => o.status === st).reduce((s, o) => s + (Number(o.qty) || 0), 0);
+    const adRows = typeof this.adminDemandRows === 'function' ? this.adminDemandRows() : [];
+    const societyCount = (this.state.societies || []).length;
+    const memberCount = (this.state.societies || []).reduce((s, x) => s + (Number(x.members) || 0), 0);
+    const pendingCount = adRows.filter(d => d.base === 'Pending' || d.base === 'Under Review').length;
+    const availStock = typeof this.smStockData === 'function' ? this.smStockData().totals.available : 0;
+    const receivedQty = ordQty('Received');
+    const dispatchedQty = ordQty('Dispatched') + receivedQty;
+    // Recently added societies: newest registration first, with the president's details.
+    const recentSocs = (this.state.regSocieties || []).filter(r => !r.deleted)
+      .slice().sort((x, y) => String(y.registrationDate || y.createdAt).localeCompare(String(x.registrationDate || x.createdAt)))
+      .map(r => ({ name: r.societyName, code: r.societyCode, date: r.registrationDate || r.createdAt, president: r.societyHeadName, mobile: r.mobileNumber,
+        district: r.district, block: r.block, village: r.village, status: r.status }));
+    App._reportData = App._reportData || {};
+    App._reportData['admin-recent-societies'] = {
+      title: 'Recently Added Societies', subtitle: 'Societies by registration date, newest first',
+      head: ['Society', 'Society Code', 'Registration Date', 'President Name', 'Mobile', 'District', 'Block', 'Village', 'Status'],
+      rows: recentSocs.map(s => [s.name, s.code, s.date, s.president, s.mobile, s.district, s.block, s.village, s.status]), foot: []
+    };
+    const socBadge = s => s === 'Active' ? 'badge-success' : s === 'Pending' ? 'badge-warning' : 'badge-danger';
+    // Chart data: demanded quantity (all societies) per crop and variety, highest first.
+    const allDemands = adm.map(x => ({ society: x.society, crop: x.crop, variety: x.variety, qty: x.requestedQty || 0 }))
+      .concat(sd.filter(d => !adm.some(x => x.id === d.id)).map(d => ({ society: 'Rampur Krishi Samiti', crop: d.crop, variety: d.variety, qty: d.qty || 0 })));
+    // Society wise demanded quantity (Quintal), highest first.
+    const socMap = {};
+    allDemands.forEach(d => { socMap[d.society] = (socMap[d.society] || 0) + d.qty; });
+    const memberItems = (this.state.societies || []).map(s => ({ label: s.name, value: Number(s.members) || 0 })).sort((x, y) => y.value - x.value)
+      .map((i, k) => ({ ...i, color: ['#2196F3', '#4CAF50', '#FB8C00', '#9C27B0', '#F44336', '#00ACC1', '#8D6E63'][k % 7] }));
+    const socPalette = ['#2196F3', '#4CAF50', '#FB8C00', '#9C27B0', '#F44336', '#00ACC1', '#8D6E63'];
+    const societyItems = Object.keys(socMap).map(k => ({ label: k, value: Math.round(socMap[k] * 100) / 100 })).sort((x, y) => y.value - x.value)
+      .map((i, k) => ({ ...i, color: socPalette[k % socPalette.length] }));
+    const cropMap = {};
+    allDemands.forEach(d => { const c = cropMap[d.crop] || (cropMap[d.crop] = { crop: d.crop, demand: 0, vm: {} }); c.demand += d.qty; c.vm[d.variety] = (c.vm[d.variety] || 0) + d.qty; });
+    const chartCrops = Object.keys(cropMap).map(k => { const c = cropMap[k]; c.varieties = Object.keys(c.vm).map(n => ({ name: n, qty: c.vm[n] })).sort((x, y) => y.qty - x.qty); return c; })
+      .sort((x, y) => y.demand - x.demand || x.crop.localeCompare(y.crop));
     return `
     <div class="page-header">
       <h1>Admin Dashboard</h1>
       <p>Beej Sangh Procurement Management — Rabi Season</p>
     </div>
     <div class="stats-grid">
-      <div class="stat-card">
+      <div class="stat-card" style="cursor:pointer;" title="Click to view report" onclick="App.navigate('ad-societies')">
         <div class="stat-icon"><span class="material-icons">business</span></div>
-        <div class="stat-info"><div class="value">24</div><div class="label">Total Societies</div><div class="change">↑ 2 this season</div></div>
+        <div class="stat-info"><div class="value">${societyCount}</div><div class="label">Total Societies</div></div>
       </div>
-      <div class="stat-card">
+      <div class="stat-card" style="cursor:pointer;" title="Click to view report" onclick="App.navigate('ad-members')">
         <div class="stat-icon"><span class="material-icons">group</span></div>
-        <div class="stat-info"><div class="value">1,842</div><div class="label">Total Members</div></div>
+        <div class="stat-info"><div class="value">${memberCount}</div><div class="label">Total Members</div></div>
       </div>
-      <div class="stat-card orange">
+      <div class="stat-card orange" style="cursor:pointer;" title="Click to view report" onclick="App.navigate('ad-demands')">
         <div class="stat-icon"><span class="material-icons">receipt_long</span></div>
-        <div class="stat-info"><div class="value">38</div><div class="label">Total Demands</div></div>
+        <div class="stat-info"><div class="value">${adRows.length}</div><div class="label">Total Demands</div></div>
       </div>
-      <div class="stat-card red">
+      <div class="stat-card red" style="cursor:pointer;" title="Click to view report" onclick="App.navigate('ad-pending')">
         <div class="stat-icon"><span class="material-icons">pending_actions</span></div>
-        <div class="stat-info"><div class="value">12</div><div class="label">Pending Demands</div></div>
+        <div class="stat-info"><div class="value">${pendingCount}</div><div class="label">Pending Demands</div></div>
       </div>
-      <div class="stat-card blue">
+      <div class="stat-card blue" style="cursor:pointer;" title="Click to view report" onclick="App.navigate('ad-stock')">
         <div class="stat-icon"><span class="material-icons">inventory_2</span></div>
-        <div class="stat-info"><div class="value">2,150 Qt</div><div class="label">Available Stock</div></div>
+        <div class="stat-info"><div class="value">${availStock} Qt</div><div class="label">Available Stock</div></div>
       </div>
-      <div class="stat-card teal">
+      <div class="stat-card" style="cursor:pointer;" title="Click to view report" onclick="App.navigate('ad-approved')">
+        <div class="stat-icon"><span class="material-icons">check_circle</span></div>
+        <div class="stat-info"><div class="value">${approvedQty} Qt</div><div class="label">Approved Demand Quantity</div></div>
+      </div>
+      <div class="stat-card teal" style="cursor:pointer;" title="Click to view report" onclick="App.navigate('ad-dispatched')">
         <div class="stat-icon"><span class="material-icons">local_shipping</span></div>
-        <div class="stat-info"><div class="value">420 Qt</div><div class="label">Distributed Stock</div></div>
+        <div class="stat-info"><div class="value">${dispatchedQty} Qt</div><div class="label">Dispatched Demand Quantity</div></div>
+      </div>
+      <div class="stat-card orange" style="cursor:pointer;" title="Click to view report" onclick="App.navigate('ad-received')">
+        <div class="stat-icon"><span class="material-icons">inventory_2</span></div>
+        <div class="stat-info"><div class="value">${receivedQty} Qt</div><div class="label">Received Demand Quantity</div></div>
       </div>
     </div>
-    <!-- NEW: Admin stock allocation cards -->
-    <div class="stats-grid" style="grid-template-columns:repeat(auto-fill,minmax(200px,1fr));margin-bottom:20px;">
-      <div class="stat-card blue">
-        <div class="stat-icon"><span class="material-icons">inventory_2</span></div>
-        <div class="stat-info"><div class="value">2,150 Qt</div><div class="label">Breeder Stock</div></div>
-      </div>
-      <div class="stat-card purple">
-        <div class="stat-icon"><span class="material-icons">assignment_turned_in</span></div>
-        <div class="stat-info"><div class="value">540 Qt</div><div class="label">Allocated Stock</div></div>
-      </div>
-      <div class="stat-card teal">
-        <div class="stat-icon"><span class="material-icons">local_shipping</span></div>
-        <div class="stat-info"><div class="value">120 Qt</div><div class="label">Dispatched Stock</div></div>
-      </div>
-      <div class="stat-card orange">
-        <div class="stat-icon"><span class="material-icons">account_balance_wallet</span></div>
-        <div class="stat-info"><div class="value">1,490 Qt</div><div class="label">Balance Stock</div></div>
-      </div>
-    </div>
-      <div class="card">
-        <div class="card-header"><h3>Demand by Crop</h3></div>
-        <div class="card-body">
-          ${[{ label: 'Wheat', pct: 78, val: '850 Qt' }, { label: 'Soybean', pct: 55, val: '600 Qt' }, { label: 'Gram', pct: 37, val: '400 Qt' }, { label: 'Mustard', pct: 27, val: '300 Qt' }, { label: 'Moong', pct: 15, val: '160 Qt' }].map(c => `
-          <div class="chart-bar-group" style="margin-bottom:10px;">
-            <span class="chart-label">${c.label}</span>
-            <div class="chart-bar-bg"><div class="chart-bar" style="width:${c.pct}%"></div></div>
-            <span class="chart-val">${c.val}</span>
-          </div>`).join('')}
-        </div>
-      </div>
-      <div class="card">
-        <div class="card-header"><h3>Distribution Status</h3></div>
-        <div class="card-body" style="display:flex;flex-direction:column;gap:16px;">
-          <div>
-            <div style="display:flex;justify-content:space-between;margin-bottom:6px;font-size:0.85rem;">
-              <span>Stock Allocated</span><span style="font-weight:600;">790/2150 Qt (37%)</span>
-            </div>
-            <div style="background:#E8F5E9;border-radius:4px;height:12px;overflow:hidden;"><div style="width:37%;height:100%;background:#4CAF50;border-radius:4px;"></div></div>
-          </div>
-          <div>
-            <div style="display:flex;justify-content:space-between;margin-bottom:6px;font-size:0.85rem;">
-              <span>Dispatched to Societies</span><span style="font-weight:600;">420/790 Qt (53%)</span>
-            </div>
-            <div style="background:#E3F2FD;border-radius:4px;height:12px;overflow:hidden;"><div style="width:53%;height:100%;background:#2196F3;border-radius:4px;"></div></div>
-          </div>
-          <div>
-            <div style="display:flex;justify-content:space-between;margin-bottom:6px;font-size:0.85rem;">
-              <span>Demands Approved</span><span style="font-weight:600;">26/38 (68%)</span>
-            </div>
-            <div style="background:#FFF3E0;border-radius:4px;height:12px;overflow:hidden;"><div style="width:68%;height:100%;background:#FF9800;border-radius:4px;"></div></div>
-          </div>
-        </div>
-      </div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:20px;">
+      ${this._demandChart(chartCrops, 'Breeder Seed')}
+      ${this._pieChart('Society Wise Demand', 'Quantity demanded by each society (Qt)', societyItems, true, true)}
+      ${this._pieChart('Society Wise Members', 'Members in each society', memberItems, true, true)}
     </div>
     <div class="card" style="margin-top:20px;">
-      <div class="card-header"><h3>Recent Demands Pending Review</h3>
-        <button class="btn btn-primary btn-sm" onclick="App.navigate('admin-demands')">View All</button>
+      <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;"><h3>Recently Added Societies</h3>
+        <div style="display:flex;gap:8px;align-items:center;">${typeof App.reportButtons === 'function' ? App.reportButtons('admin-recent-societies') : ''}
+        <button class="btn btn-primary btn-sm" onclick="App.navigate('admin-registration-list')">View All</button></div>
       </div>
       <div class="card-body" style="padding:0;">
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Society</th><th>Crop</th><th>Qty</th><th>Payment</th><th>Status</th><th>Action</th></tr></thead>
+            <thead><tr><th>Society</th><th>Registration Date</th><th>President Name</th><th>Mobile</th><th>District</th><th>Block</th><th>Village</th><th>Status</th></tr></thead>
             <tbody>
-              ${this.state.adminDemands.map(d => `<tr>
-                <td>${d.society}</td><td>${d.crop}</td>
-                <td>${d.qty} Qt</td>
-                <td><span class="badge ${d.payStatus === 'Paid' ? 'badge-success' : 'badge-warning'}">${d.payStatus}</span></td>
-                <td><span class="badge ${d.approvalStatus === 'Approved' ? 'badge-success' : d.approvalStatus === 'Pending' ? 'badge-warning' : 'badge-purple'}">${d.approvalStatus}</span></td>
-                <td><button class="btn btn-info btn-sm" onclick="App.navigate('demand-review')">Review</button></td>
-              </tr>`).join('')}
+              ${recentSocs.length ? recentSocs.map(s => `<tr>
+                <td><div style="font-weight:600;">${s.name}</div><div style="font-size:0.72rem;color:#9E9E9E;">${s.code}</div></td>
+                <td>${s.date}</td><td>${s.president || '—'}</td><td>${s.mobile || '—'}</td>
+                <td>${s.district || '—'}</td><td>${s.block || '—'}</td><td>${s.village || '—'}</td>
+                <td><span class="badge ${socBadge(s.status)}">${s.status}</span></td>
+              </tr>`).join('') : '<tr><td colspan="8" style="text-align:center;padding:30px;color:#9E9E9E;">No societies added yet.</td></tr>'}
             </tbody>
           </table>
         </div>

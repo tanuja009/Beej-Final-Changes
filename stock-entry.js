@@ -48,6 +48,46 @@ if (!App.state.stockEntries) {
       lab: '', reportNo: '', reportDate: '',
       specific: { foundationLot: 'FS-S-002', society: 'Sehora Kisan Sabha', certAgency: 'MP State Seed Cert Agency', certNo: 'CERT-2026-100', lot: 'CS-S-001' },
       documents: [], remarks: 'Awaiting lab results', status: 'Draft', entryDate: '2026-05-28'
+    },
+    {
+      id: 'SE-2026-004', seedType: 'Breeder Seed', season: 'Kharif', crop: 'Soybean', variety: 'JS-335', seedClass: 'Breeder Seed', sourceType: 'Production', availableQty: 0, addQty: 600, unit: 'Quintal',
+      finYear: '2026-2027', prodYear: '2026', prodDate: '2026-06-10', receiptDate: '2026-06-15', storage: 'Cold Storage A', warehouse: 'Central Warehouse, Bhopal',
+      rack: 'R-14', quality: 'Approved', certStatus: 'Certified', germination: 90, purity: 98, moisture: 11,
+      lab: 'State Seed Testing Lab, Bhopal', reportNo: 'TR-2026-004', reportDate: '2026-06-12', lot: 'BS-S-001',
+      specific: { institute: 'IARI, New Delhi', parentDetails: 'Nucleus seed', prodArea: '6 ha', prodYear: '2026', lot: 'BS-S-001' },
+      documents: [], remarks: '', status: 'Submitted', entryDate: '2026-06-15'
+    },
+    {
+      id: 'SE-2026-005', seedType: 'Breeder Seed', season: 'Rabi', crop: 'Gram', variety: 'JG-315', seedClass: 'Breeder Seed', sourceType: 'Production', availableQty: 0, addQty: 300, unit: 'Quintal',
+      finYear: '2026-2027', prodYear: '2026', prodDate: '2026-06-10', receiptDate: '2026-06-15', storage: 'Cold Storage A', warehouse: 'Central Warehouse, Bhopal',
+      rack: 'R-15', quality: 'Approved', certStatus: 'Certified', germination: 90, purity: 98, moisture: 11,
+      lab: 'State Seed Testing Lab, Bhopal', reportNo: 'TR-2026-005', reportDate: '2026-06-12', lot: 'BS-G-001',
+      specific: { institute: 'IARI, New Delhi', parentDetails: 'Nucleus seed', prodArea: '4 ha', prodYear: '2026', lot: 'BS-G-001' },
+      documents: [], remarks: '', status: 'Submitted', entryDate: '2026-06-15'
+    },
+    {
+      id: 'SE-2026-006', seedType: 'Breeder Seed', season: 'Rabi', crop: 'Mustard', variety: 'Pusa Bold', seedClass: 'Breeder Seed', sourceType: 'Production', availableQty: 0, addQty: 200, unit: 'Quintal',
+      finYear: '2026-2027', prodYear: '2026', prodDate: '2026-06-10', receiptDate: '2026-06-15', storage: 'Cold Storage A', warehouse: 'Central Warehouse, Bhopal',
+      rack: 'R-16', quality: 'Approved', certStatus: 'Certified', germination: 90, purity: 98, moisture: 11,
+      lab: 'State Seed Testing Lab, Bhopal', reportNo: 'TR-2026-006', reportDate: '2026-06-12', lot: 'BS-M-001',
+      specific: { institute: 'IARI, New Delhi', parentDetails: 'Nucleus seed', prodArea: '3 ha', prodYear: '2026', lot: 'BS-M-001' },
+      documents: [], remarks: '', status: 'Submitted', entryDate: '2026-06-15'
+    },
+    {
+      id: 'SE-2026-007', seedType: 'Breeder Seed', season: 'Rabi', crop: 'Wheat', variety: 'HD-2967', seedClass: 'Breeder Seed', sourceType: 'Production', availableQty: 0, addQty: 400, unit: 'Quintal',
+      finYear: '2026-2027', prodYear: '2026', prodDate: '2026-06-10', receiptDate: '2026-06-15', storage: 'Cold Storage A', warehouse: 'Central Warehouse, Bhopal',
+      rack: 'R-17', quality: 'Approved', certStatus: 'Certified', germination: 90, purity: 98, moisture: 11,
+      lab: 'State Seed Testing Lab, Bhopal', reportNo: 'TR-2026-007', reportDate: '2026-06-12', lot: 'BS-W-002',
+      specific: { institute: 'IARI, New Delhi', parentDetails: 'Nucleus seed', prodArea: '5 ha', prodYear: '2026', lot: 'BS-W-002' },
+      documents: [], remarks: '', status: 'Submitted', entryDate: '2026-06-15'
+    },
+    {
+      id: 'SE-2026-008', seedType: 'Hybrid Seed', season: 'Kharif', crop: 'Maize', variety: 'DKC-9144', seedClass: 'Hybrid Seed', sourceType: 'Production', availableQty: 0, addQty: 500, unit: 'Quintal',
+      finYear: '2026-2027', prodYear: '2026', prodDate: '2026-06-05', receiptDate: '2026-06-12', storage: 'Cold Storage A', warehouse: 'Central Warehouse, Bhopal',
+      rack: 'R-18', quality: 'Approved', certStatus: 'Certified', germination: 92, purity: 99, moisture: 10,
+      lab: 'State Seed Testing Lab, Bhopal', reportNo: 'TR-2026-008', reportDate: '2026-06-09', lot: 'HS-M-001',
+      specific: { parentDetails: 'DMRH-202 x R-301', hybridType: 'Single Cross', agency: 'Beej Sangh', lot: 'HS-M-001' },
+      documents: [], remarks: '', status: 'Submitted', entryDate: '2026-06-12'
     }
   ];
 }

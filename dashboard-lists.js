@@ -74,7 +74,7 @@ var DL = {
     };
     return '<div style="margin-bottom:16px;"><button class="btn btn-gray btn-sm" onclick="App.navigate(\'dashboard\')"><span class="material-icons" style="font-size:16px;">arrow_back</span> Back to Dashboard</button></div>'
       + '<div class="page-header" style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px;"><div><h1>' + title + '</h1><p>' + subtitle + '</p></div>'
-      + App.reportButtons()
+      + App.reportButtons(App.state && DL.ADMIN && DL.ADMIN[App.state.currentPage] ? App.state.currentPage : '')
       + '</div>'
       + '<div class="card"><div class="card-body" style="padding:0;"><div class="table-wrap"><table>'
       + '<thead><tr>' + head.map(function (h) { return '<th>' + h + '</th>'; }).join('') + '</tr></thead><tbody>'
@@ -260,7 +260,7 @@ DL.hybridReport = function () {
       + '<td>' + (h.received ? '<span class="badge badge-success">Received</span>' : '<span class="badge badge-info">Allocated</span>') + '</td>'
       + '<td>' + (h.received ? '<span style="font-size:0.78rem;color:#9E9E9E;">' + (h.receivedDate || '—') + '</span>' : '<button class="btn btn-primary btn-sm" onclick="App.hybridMarkReceived(\'' + h.id + '\')"><span class="material-icons" style="font-size:14px;">inventory</span> Mark Received</button>') + '</td></tr>';
   });
-  var foot = list.length ? '<tr style="background:#F1F8E9;font-weight:700;"><td colspan="9">Total</td><td style="color:#2E7D32;">' + total + ' Qt</td><td>' + exp + ' Qt</td><td colspan="2"></td></tr>' : '';
+  var foot = list.length ? '<tr style="background:#F1F8E9;font-weight:700;"><td colspan="10">Total</td><td style="color:#2E7D32;">' + total + ' Qt</td><td>' + exp + ' Qt</td><td colspan="2"></td></tr>' : '';
   return DL.backToStock(DL.shell('Hybrid Seed Stock Report',
     'Allocated directly by Admin (no demand required) | Stock: ' + total + ' Qt',
     ['Allocation ID', 'District', 'Block', 'Village', 'Allocation Date', 'Proc. Year', 'Season', 'Hybrid Variety', 'Parent Variety', 'Allocated Qty', 'Expected Production', 'Status', 'Actions'],
@@ -278,17 +278,23 @@ DL.totalReport = function () {
   var fcRow = function (type) {
     var l = DL.fcEntries(type);
     var q = r2(l.reduce(function (s, e) { return s + toQt(e.produceQty, e.unit); }, 0));
-    return { type: type, crops: list(uniq(l.map(function (e) { return e.crop; }))), varieties: list(uniq(l.map(function (e) { return e.variety; }))),
-      entries: l.length, total: q, dist: null, avail: q, last: maxDate(l.map(function (e) { return e.updatedAt; })), page: 'as-' + type.toLowerCase() };
+    return {
+      type: type, crops: list(uniq(l.map(function (e) { return e.crop; }))), varieties: list(uniq(l.map(function (e) { return e.variety; }))),
+      entries: l.length, total: q, dist: null, avail: q, last: maxDate(l.map(function (e) { return e.updatedAt; })), page: 'as-' + type.toLowerCase()
+    };
   };
   var hy = DL.hybridEntries();
   var hyQ = r2(hy.reduce(function (s, h) { return s + (Number(h.allocQty) || 0); }, 0));
   var items = [
-    { type: 'Breeder', crops: list(uniq(br.map(function (r) { return r.crop; }))), varieties: list(uniq(br.map(function (r) { return r.variety; }))),
-      entries: br.length, total: r2(brAlloc), dist: r2(brDist), avail: r2(brAlloc - brDist), last: maxDate(br.map(function (r) { return r.receivedDate; })), page: 'as-breeder' },
+    {
+      type: 'Breeder', crops: list(uniq(br.map(function (r) { return r.crop; }))), varieties: list(uniq(br.map(function (r) { return r.variety; }))),
+      entries: br.length, total: r2(brAlloc), dist: r2(brDist), avail: r2(brAlloc - brDist), last: maxDate(br.map(function (r) { return r.receivedDate; })), page: 'as-breeder'
+    },
     fcRow('Foundation'), fcRow('Certified'),
-    { type: 'Hybrid', crops: '—', varieties: list(uniq(hy.map(function (h) { return h.variety; }))),
-      entries: hy.length, total: hyQ, dist: null, avail: hyQ, last: maxDate(hy.map(function (h) { return h.updatedAt || h.allocDate; })), page: 'as-hybrid' }
+    {
+      type: 'Hybrid', crops: '—', varieties: list(uniq(hy.map(function (h) { return h.variety; }))),
+      entries: hy.length, total: hyQ, dist: null, avail: hyQ, last: maxDate(hy.map(function (h) { return h.updatedAt || h.allocDate; })), page: 'as-hybrid'
+    }
   ];
   var sum = function (k) { return r2(items.reduce(function (s, i) { return s + (i[k] || 0); }, 0)); };
   var rows = items.map(function (i) {
@@ -331,6 +337,154 @@ DL.stockReport = function (page) {
   }
 };
 
+// ───────────── Admin Dashboard boxes: one report page per box ─────────────
+// ad-societies, ad-members, ad-demands, ad-pending, ad-stock, ad-approved, ad-dispatched, ad-received
+DL.ADMIN = {
+  'ad-societies': 'Total Societies', 'ad-members': 'Total Members', 'ad-demands': 'Total Demands', 'ad-pending': 'Pending Demands',
+  'ad-stock': 'Available Stock', 'ad-approved': 'Approved Demand Quantity', 'ad-dispatched': 'Dispatched Demand Quantity', 'ad-received': 'Received Demand Quantity'
+};
+DL.backToAdmin = function (html) {
+  return html.replace("App.navigate(\'dashboard\')", "App.navigate(\'admin-dashboard\')")
+    .replace("navigate(\'dashboard\')", "navigate(\'admin-dashboard\')");
+};
+DL.soc = function (key) {   // society details by code or name (district / block / village / president / mobile / registration date)
+  var reg = (App.state.regSocieties || []).find(function (r) { return !r.deleted && (r.societyCode === key || r.societyName === key); }) || {};
+  var s = (App.state.societies || []).find(function (x) { return x.code === key || x.name === key; }) || {};
+  return {
+    code: reg.societyCode || s.code || '', name: reg.societyName || s.name || key, district: reg.district || s.district || '—', block: reg.block || '—', village: reg.village || '—',
+    president: reg.societyHeadName || '—', mobile: reg.mobileNumber || '—', regDate: reg.registrationDate || '—', members: s.members, status: s.status || reg.status || '—'
+  };
+};
+var socDemoTds = function (key) { var s = DL.soc(key); return '<td>' + s.district + '</td><td>' + s.block + '</td><td>' + s.village + '</td>'; };
+
+// Every demand of every society (admin list + the SOC-001 demands that exist only on the society side).
+App.adminDemandRows = function () {
+  var st = App.state, out = [];
+  st.adminDemands.forEach(function (a) {
+    var al = st.societyAllocations.find(function (x) { return x.demandId === a.id; });
+    var ord = st.dispatchOrders.find(function (o) { return o.demandId === a.id || o.id === a.dispatchOrderId || (al && o.allocId === al.id); });
+    out.push({
+      socCode: a.socCode, society: a.society, date: a.date, season: a.season, crop: a.crop, variety: a.variety, second: a.secondChoice, third: a.thirdChoice,
+      qty: a.requestedQty || 0, approved: a.approvedQty || 0, pending: a.pendingQty || 0, pay: a.payStatus, base: a.approvalStatus,
+      status: ord && (ord.status === 'Received' || ord.status === 'Dispatched') ? ord.status : a.approvalStatus
+    });
+  });
+  st.demands.forEach(function (d) {
+    if (st.adminDemands.some(function (a) { return a.id === d.id; })) return;
+    var adm = null, ap = d.approvedQty != null ? d.approvedQty : (d.approvalStatus === 'Approved' ? d.qty : 0);
+    out.push({
+      socCode: 'SOC-001', society: 'Rampur Krishi Samiti', date: d.date, season: d.season, crop: d.crop, variety: d.variety, second: d.secondChoice, third: d.thirdChoice,
+      qty: d.qty || 0, approved: ap, pending: d.pendingQty != null ? d.pendingQty : (d.approvalStatus === 'Approved' ? 0 : d.qty || 0), pay: d.fullyPaid ? 'Fully Paid' : d.payStatus,
+      base: d.approvalStatus, status: App._demandStatus(d)
+    });
+  });
+  return out.sort(function (x, y) { return String(y.date).localeCompare(String(x.date)); });
+};
+DL.isPending = function (d) { return d.base === 'Pending' || d.base === 'Under Review'; };
+
+DL.demandTable = function (title, subtitle, list, opts) {
+  opts = opts || {};
+  var j = function (arr) { return (arr && arr.length) ? arr.join(', ') : '—'; };
+  var rows = list.map(function (d) {
+    return '<tr><td><b>' + d.society + '</b></td>' + socDemoTds(d.socCode) + '<td>' + d.date + '</td><td>' + d.season + '</td><td>' + d.crop + '</td>'
+      + '<td>' + d.variety + '</td><td>' + j(d.second) + '</td><td>' + j(d.third) + '</td>'
+      + '<td style="font-weight:600;">' + d.qty + ' Qt</td><td style="color:#2E7D32;font-weight:600;">' + (d.approved > 0 ? d.approved + ' Qt' : '—') + '</td>'
+      + '<td style="color:' + (d.pending > 0 ? '#E65100' : '#9E9E9E') + ';font-weight:600;">' + (d.pending > 0 ? d.pending + ' Qt' : '—') + '</td>'
+      + '<td>' + (d.pay || '—') + '</td><td>' + DL.statusBadge(d.status) + '</td></tr>';
+  });
+  var sum = function (k) { return r2(list.reduce(function (s, d) { return s + (Number(d[k]) || 0); }, 0)); };
+  var foot = list.length ? '<tr style="background:#F1F8E9;font-weight:700;"><td colspan="10">Total</td><td>' + sum('qty') + ' Qt</td><td style="color:#2E7D32;">' + sum('approved') + ' Qt</td><td style="color:#E65100;">' + sum('pending') + ' Qt</td><td colspan="2"></td></tr>' : '';
+  return DL.backToAdmin(DL.shell(title, subtitle(list, sum),
+    ['Society', 'District', 'Block', 'Village', 'Date', 'Season', 'Crop', 'First Choice Variety', 'Second Choice Variety', 'Third Choice Variety', 'Requested', 'Approved', 'Pending', 'Payment', 'Status'], rows, foot, opts.empty || 'No demands found.'));
+};
+
+DL.adminSocieties = function () {
+  var list = (App.state.societies || []).map(function (s) { return DL.soc(s.code); });
+  var rows = list.map(function (s) {
+    return '<tr><td><b>' + s.name + '</b><div style="font-size:0.72rem;color:#9E9E9E;">' + s.code + '</div></td><td>' + s.regDate + '</td><td>' + s.president + '</td><td>' + s.mobile + '</td>'
+      + '<td>' + s.district + '</td><td>' + s.block + '</td><td>' + s.village + '</td><td style="font-weight:600;">' + (s.members == null ? '—' : s.members) + '</td>'
+      + '<td><span class="badge ' + (s.status === 'Active' ? 'badge-success' : 'badge-warning') + '">' + s.status + '</span></td></tr>';
+  });
+  return DL.backToAdmin(DL.shell('Total Societies', 'Registered societies: ' + list.length,
+    ['Society', 'Registration Date', 'President Name', 'Mobile', 'District', 'Block', 'Village', 'Members', 'Status'], rows, '', 'No societies found.'));
+};
+DL.adminMembers = function () {
+  var list = (App.state.societies || []).map(function (s) { return DL.soc(s.code); });
+  var total = list.reduce(function (s, x) { return s + (Number(x.members) || 0); }, 0);
+  var rows = list.map(function (s) {
+    return '<tr><td>' + s.district + '</td><td>' + s.block + '</td><td>' + s.village + '</td><td><b>' + s.name + '</b><div style="font-size:0.72rem;color:#9E9E9E;">' + s.code + '</div></td>'
+      + '<td>' + s.president + '</td><td style="font-weight:700;color:#2E7D32;">' + (s.members == null ? '—' : s.members) + '</td>'
+      + '<td>' + (total ? Math.round((Number(s.members) || 0) / total * 100) : 0) + '%</td></tr>';
+  });
+  var foot = list.length ? '<tr style="background:#F1F8E9;font-weight:700;"><td colspan="5">Total Members</td><td style="color:#2E7D32;">' + total + '</td><td></td></tr>' : '';
+  return DL.backToAdmin(DL.shell('Total Members', 'Society wise members: ' + total + ' members in ' + list.length + ' societies',
+    ['District', 'Block', 'Village', 'Society', 'President Name', 'Members', 'Share'], rows, foot, 'No societies found.'));
+};
+DL.adminStock = function () {
+  var D = App.smStockData(), rows = D.rows;
+  var cell = function (v, c) { return '<td style="font-weight:600;' + (c ? 'color:' + c + ';' : '') + '">' + (v ? v + ' Qt' : '—') + '</td>'; };
+  var html = rows.map(function (r) {
+    return '<tr><td>' + r.seedType + '</td><td>' + r.finYear + '</td><td>' + r.season + '</td><td><b>' + r.crop + '</b></td><td>' + r.variety + '</td>'
+      + '<td style="font-weight:700;">' + r.total + ' Qt</td>' + cell(r.allocated, '#1565C0') + cell(r.dispatched, '#00838F') + cell(r.received, '#E65100')
+      + '<td style="font-weight:700;color:' + (r.available > 0 ? '#2E7D32' : '#C62828') + ';">' + r.available + ' Qt</td></tr>';
+  });
+  var T = D.totals;
+  var foot = rows.length ? '<tr style="background:#F1F8E9;font-weight:700;"><td colspan="5">Total</td><td>' + T.total + ' Qt</td><td>' + T.allocated + ' Qt</td><td>' + T.dispatched + ' Qt</td><td>' + T.received + ' Qt</td><td style="color:#2E7D32;">' + T.available + ' Qt</td></tr>' : '';
+  return DL.backToAdmin(DL.shell('Available Stock', 'Available: ' + T.available + ' Qt of ' + T.total + ' Qt total stock',
+    ['Seed Type', 'Proc. Year', 'Season', 'Crop', 'Variety', 'Total Stock', 'Allocated', 'Dispatched', 'Received', 'Available'], html, foot, 'No stock entered yet.'));
+};
+// Dispatch orders (Dispatched = sent, includes Received; Received = confirmed by the society)
+DL.recvDateOf = function (o) {
+  var rs = (App.state.receivedStock || []).find(function (r) { return r.dispatchOrderId === o.id; })
+    || (App.state.receivedStock || []).find(function (r) { return !r.dispatchOrderId && r.crop === o.crop && r.variety === o.variety && Number(r.allocatedQty) === Number(o.qty); });
+  return o.receivedDate || (rs && rs.receivedDate) || '';
+};
+DL.adminOrders = function (onlyReceived, titleOverride) {
+  var st = App.state;
+  var seasonOf = function (o) {
+    var d = st.adminDemands.find(function (a) { return a.id === o.demandId; }) || st.demands.find(function (a) { return a.id === o.demandId; });
+    var al = st.societyAllocations.find(function (a) { return a.id === o.allocId; });
+    return (d && d.season) || (al && al.season) || '—';
+  };
+  var list = st.dispatchOrders.filter(function (o) { return onlyReceived ? o.status === 'Received' : (o.status === 'Dispatched' || o.status === 'Received'); });
+  var total = r2(list.reduce(function (s, o) { return s + (Number(o.qty) || 0); }, 0));
+  var rows = list.map(function (o) {
+    return '<tr><td><b>' + o.society + '</b></td>' + socDemoTds(o.society) + '<td>' + (o.dispatchDate || '—') + '</td><td>' + seasonOf(o) + '</td><td>' + o.crop + '</td><td>' + o.variety + '</td>'
+      + '<td style="color:#2E7D32;font-weight:700;">' + o.qty + ' Qt</td><td>' + (o.vehicleNo || '—') + '</td><td>' + (o.driver || '—') + '</td><td>' + (o.driverMobile || '—') + '</td>'
+      + '<td>' + DL.statusBadge(o.status) + '</td><td>' + (o.status === 'Received' ? (DL.recvDateOf(o) || '—') : '<span style="color:#E65100;">On the way</span>') + '</td></tr>';
+  });
+  var foot = list.length ? '<tr style="background:#F1F8E9;font-weight:700;"><td colspan="8">Total</td><td style="color:#2E7D32;">' + total + ' Qt</td><td colspan="5"></td></tr>' : '';
+  return DL.backToAdmin(DL.shell(titleOverride || (onlyReceived ? 'Received Demand Quantity' : 'Dispatched Demand Quantity'),
+    (onlyReceived ? 'Seed received by societies: ' : 'Seed dispatched to societies (includes received): ') + total + ' Qt in ' + list.length + ' dispatches',
+    ['Society', 'District', 'Block', 'Village', 'Dispatch Date', 'Season', 'Crop', 'Variety', 'Quantity', 'Vehicle No', 'Driver Name', 'Driver Contact', 'Status', 'Received On'], rows, foot,
+    onlyReceived ? 'No seed received yet.' : 'Nothing dispatched yet.'));
+};
+
+DL.adminReport = function (page) {
+  var all = App.adminDemandRows();
+  // renderPage router calls this; after the helper renders, shell has set DL.current.
+  var html = DL._adminReportInner(page, all);
+  if (DL.current) {
+    App._reportData = App._reportData || {};
+    App._reportData[page] = { title: DL.current.title, subtitle: DL.current.subtitle, head: DL.current.head, rows: DL.current.rows, foot: DL.current.foot };
+  }
+  return html;
+};
+DL._adminReportInner = function (page, all) {
+  switch (page) {
+    case 'ad-societies': return DL.adminSocieties();
+    case 'ad-members': return DL.adminMembers();
+    case 'ad-demands': return DL.demandTable('Total Demands', function (l) { return 'Demands raised by all societies: ' + l.length; }, all);
+    case 'ad-pending': return DL.demandTable('Pending Demands', function (l, s) { return 'Demands waiting for approval: ' + l.length + ' | Qty: ' + s('qty') + ' Qt'; }, all.filter(DL.isPending), { empty: 'No pending demands.' });
+    case 'ad-approved': return DL.demandTable('Approved Demand Quantity', function (l, s) { return 'Demands with approved quantity: ' + l.length + ' | Total approved: ' + s('approved') + ' Qt'; },
+      all.filter(function (d) { return d.approved > 0; }), { empty: 'No approved quantity yet.' });
+    case 'ad-stock': return DL.adminStock();
+    case 'ad-dispatched': return DL.adminOrders(false);
+    case 'ad-received': return DL.adminOrders(true);
+  }
+  return '';
+};
+
 // ───────────── Router + header title ─────────────
 (function () {
   var _page = App.renderPage.bind(App);
@@ -341,15 +495,186 @@ DL.stockReport = function (page) {
       case 'dl-total-demands': return DL.allDemands();
       case 'dl-approved': return DL.approvedList();
       case 'as-total': case 'as-breeder': case 'as-foundation': case 'as-certified': case 'as-hybrid': case 'as-distributed': return DL.stockReport(this.state.currentPage);
+      case 'ad-societies': case 'ad-members': case 'ad-demands': case 'ad-pending': case 'ad-stock': case 'ad-approved': case 'ad-dispatched': case 'ad-received': return DL.adminReport(this.state.currentPage);
       default: return _page();
     }
   };
   var _head = App.renderHeader.bind(App);
   App.renderHeader = function () {
     var html = _head();
-    var t = DL.TITLES[this.state.currentPage];
+    var t = DL.TITLES[this.state.currentPage] || DL.ADMIN[this.state.currentPage];
     return t ? html.replace(/<span class="header-title">.*?<\/span>/, '<span class="header-title">' + t + '</span>') : html;
   };
 })();
 
 console.log('[Dashboard Lists] module loaded');
+
+// ═══════════════════════════════════════════════════════════
+// STOCK DASHBOARD + PAYMENT DASHBOARD: one report page per box
+//   st-total, st-available, st-allocated, st-dispatched, st-received  (Stock Dashboard)
+//   ps-paid, ps-advance, ps-pending, ps-full, ps-refund               (Payment History / Payment Transactions)
+// ═══════════════════════════════════════════════════════════
+var RUPEE = '\u20B9';
+var money = function (n) { return RUPEE + Number(n || 0).toLocaleString('en-IN'); };
+DL.EXTRA = {
+  'st-total': 'Total Stock', 'st-available': 'Available Stock', 'st-allocated': 'Allocated Stock', 'st-dispatched': 'Dispatched Stock', 'st-received': 'Total Received Stock',
+  'ps-paid': 'Total Paid Amount', 'ps-advance': 'Total Advance Paid Amount', 'ps-pending': 'Total Pending Balance Amount', 'ps-full': 'Total Full Paid Amount', 'ps-refund': 'Total Refunded Amount'
+};
+// Remember the page the box was clicked on, so Back returns there.
+App.openReport = function (page) { App.state.reportBack = App.state.currentPage; App.navigate(page); };
+DL.backTo = function (html, page, label) {
+  return html.split("App.navigate('dashboard')").join("App.navigate('" + page + "')").split("App.navigate('admin-dashboard')").join("App.navigate('" + page + "')").replace('Back to Dashboard', label);
+};
+DL.orderSeason = function (o) {
+  var st = App.state, d = st.adminDemands.find(function (a) { return a.id === o.demandId; }) || st.demands.find(function (a) { return a.id === o.demandId; });
+  var al = st.societyAllocations.find(function (a) { return a.id === o.allocId; });
+  return (d && d.season) || (al && al.season) || '—';
+};
+
+// ---- Stock Dashboard reports ----
+DL.stTotal = function () {
+  var D = App.smStockData();
+  var list = (App.state.stockEntries || []).filter(function (e) { return e.status !== 'Draft'; });
+  var total = r2(list.reduce(function (s, e) { return s + D.qt(e.addQty, e.unit); }, 0));
+  var rows = list.map(function (e) {
+    return '<tr><td>' + e.seedType + '</td><td>' + e.finYear + '</td><td>' + e.season + '</td><td><b>' + e.crop + '</b></td><td>' + e.variety + '</td>'
+      + '<td>' + (e.lot || (e.specific && e.specific.lot) || '—') + '</td><td>' + (e.entryDate || '—') + '</td><td style="font-weight:700;color:#2E7D32;">' + r2(D.qt(e.addQty, e.unit)) + ' Qt</td></tr>';
+  });
+  var foot = list.length ? '<tr style="background:#F1F8E9;font-weight:700;"><td colspan="7">Total Stock</td><td style="color:#2E7D32;">' + total + ' Qt</td></tr>' : '';
+  return DL.shell('Total Stock', 'Stock entered through Stock Entry (drafts not counted): ' + total + ' Qt in ' + list.length + ' entries',
+    ['Seed Type', 'Proc. Year', 'Season', 'Crop', 'Variety', 'Lot Number', 'Entry Date', 'Quantity'], rows, foot, 'No stock entered yet.');
+};
+DL.stAllocated = function () {
+  var st = App.state;
+  var br = App.adminDemandRows().filter(function (d) { return d.approved > 0 && d.status !== 'Dispatched' && d.status !== 'Received'; });
+  var hy = (st.hybridAllocs || []).filter(function (h) { return h.status === 'Allocated' && !h.received; });
+  var list = br.map(function (d) { return { type: 'Breeder Seed', society: d.society, key: d.socCode, date: d.date, season: d.season, crop: d.crop, variety: d.variety, qty: d.approved, status: d.status }; })
+    .concat(hy.map(function (h) { return { type: 'Hybrid Seed', society: h.society, key: h.society, date: h.allocDate, season: h.season, crop: '—', variety: h.variety, qty: Number(h.allocQty) || 0, status: 'Allocated' }; }));
+  var total = r2(list.reduce(function (s, x) { return s + x.qty; }, 0));
+  var rows = list.map(function (x) {
+    return '<tr><td>' + x.type + '</td><td><b>' + x.society + '</b></td>' + socDemoTds(x.key) + '<td>' + x.date + '</td><td>' + x.season + '</td><td>' + x.crop + '</td><td>' + x.variety + '</td>'
+      + '<td style="color:#1565C0;font-weight:700;">' + x.qty + ' Qt</td><td>' + DL.statusBadge(x.status) + '</td></tr>';
+  });
+  var foot = list.length ? '<tr style="background:#F1F8E9;font-weight:700;"><td colspan="9">Total Allocated</td><td style="color:#1565C0;">' + total + ' Qt</td><td></td></tr>' : '';
+  return DL.shell('Allocated Stock', 'Approved / allocated to societies but not yet dispatched or received: ' + total + ' Qt',
+    ['Seed Type', 'Society', 'District', 'Block', 'Village', 'Date', 'Season', 'Crop', 'Variety', 'Allocated Qty', 'Status'], rows, foot, 'Nothing allocated.');
+};
+DL.stReceived = function () {
+  var st = App.state;
+  var list = st.dispatchOrders.filter(function (o) { return o.status === 'Received'; }).map(function (o) {
+    return { type: 'Breeder Seed', society: o.society, key: o.society, date: DL.recvDateOf(o), season: DL.orderSeason(o), crop: o.crop, variety: o.variety, qty: Number(o.qty) || 0 };
+  }).concat((st.hybridAllocs || []).filter(function (h) { return h.status === 'Allocated' && h.received; }).map(function (h) {
+    return { type: 'Hybrid Seed', society: h.society, key: h.society, date: h.receivedDate || '', season: h.season, crop: '—', variety: h.variety, qty: Number(h.allocQty) || 0 };
+  })).sort(function (a, b) { return String(b.date).localeCompare(String(a.date)); });
+  var total = r2(list.reduce(function (s, x) { return s + x.qty; }, 0));
+  var rows = list.map(function (x) {
+    return '<tr><td>' + x.type + '</td><td><b>' + x.society + '</b></td>' + socDemoTds(x.key) + '<td>' + (x.date || '—') + '</td><td>' + x.season + '</td><td>' + x.crop + '</td><td>' + x.variety + '</td>'
+      + '<td style="color:#E65100;font-weight:700;">' + x.qty + ' Qt</td></tr>';
+  });
+  var foot = list.length ? '<tr style="background:#F1F8E9;font-weight:700;"><td colspan="9">Total Received</td><td style="color:#E65100;">' + total + ' Qt</td></tr>' : '';
+  return DL.shell('Total Received Stock', 'Seed received by societies (date = when the society marked it Received): ' + total + ' Qt',
+    ['Seed Type', 'Society', 'District', 'Block', 'Village', 'Received On', 'Season', 'Crop', 'Variety', 'Received Qty'], rows, foot, 'No seed received yet.');
+};
+DL.stockReport2 = function (page) {
+  var html = '';
+  switch (page) {
+    case 'st-total': html = DL.stTotal(); break;
+    case 'st-available': html = DL.adminStock(); break;
+    case 'st-allocated': html = DL.stAllocated(); break;
+    case 'st-dispatched': html = DL.adminOrders(false, 'Dispatched Stock'); break;
+    case 'st-received': html = DL.stReceived(); break;
+  }
+  return DL.backTo(html, 'sm-dashboard', 'Back to Stock Dashboard');
+};
+
+// ---- Payment Dashboard reports ----
+DL.payScope = function () {
+  var back = App.state.reportBack === 'admin-payments' ? 'admin-payments' : 'soc-payments';
+  var isAdmin = back === 'admin-payments';
+  return { back: back, isAdmin: isAdmin, list: App.state.payments.filter(function (p) { return isAdmin || p.socCode === 'SOC-001'; }) };
+};
+DL.seasonOfDemand = function (id) {
+  var d = App.state.adminDemands.find(function (x) { return x.id === id; }) || App.state.demands.find(function (x) { return x.id === id; });
+  return d ? d.season : '—';
+};
+DL.payHead = function (sc, cols) { return (sc.isAdmin ? ['Society', 'District', 'Block', 'Village'] : []).concat(cols); };
+DL.payWho = function (sc, p) { return sc.isAdmin ? '<td><b>' + p.society + '</b></td>' + socDemoTds(p.socCode) : ''; };
+DL.paySub = function (sc, text) { return (sc.isAdmin ? 'All societies' : 'District: ' + SOC_DEMO.district + ' | Block: ' + SOC_DEMO.block + ' | Village: ' + SOC_DEMO.village) + ' | ' + text; };
+DL.payTxns = function (title, filter, color) {
+  var sc = DL.payScope(), list = sc.list.filter(filter);
+  var total = list.reduce(function (s, p) { return s + (Number(p.amount) || 0); }, 0);
+  var rows = list.map(function (p) {
+    return '<tr><td><b>' + p.id + '</b></td>' + DL.payWho(sc, p) + '<td>' + p.date + '</td><td>' + DL.seasonOfDemand(p.demandId) + '</td><td>' + p.crop + '</td><td>' + p.variety + '</td>'
+      + '<td>' + p.type + '</td><td>' + p.mode + '</td><td style="font-weight:700;color:' + color + ';">' + money(p.amount) + '</td><td><span class="badge badge-success">' + p.status + '</span></td></tr>';
+  });
+  var cols = ['Application ID'].concat(DL.payHead(sc, []), ['Date', 'Season', 'Crop', 'Variety', 'Type', 'Mode', 'Amount', 'Status']);
+  var foot = list.length ? '<tr style="background:#F1F8E9;font-weight:700;"><td colspan="' + (cols.length - 2) + '">Total</td><td style="color:' + color + ';">' + money(total) + '</td><td></td></tr>' : '';
+  return DL.backTo(DL.shell(title, DL.paySub(sc, money(total) + ' in ' + list.length + ' payments'), cols, rows, foot, 'No payments found.'), sc.back, 'Back to Payments');
+};
+// Per demand: advance / balance paid so far
+DL.payDemands = function (sc) {
+  var st = App.state, g = {};
+  sc.list.forEach(function (p) {
+    var x = g[p.demandId] || (g[p.demandId] = { id: p.demandId, society: p.society, socCode: p.socCode, crop: p.crop, variety: p.variety, adv: 0, bal: 0, ref: 0, advDate: '', balDate: '' });
+    var a = Number(p.amount) || 0;
+    if (p.type === 'Advance (25%)') { x.adv += a; x.advDate = p.date; } else if (p.type === 'Balance (75%)') { x.bal += a; x.balDate = p.date; } else if (p.type === 'Refund') x.ref += a;
+  });
+  return Object.keys(g).map(function (k) {
+    var x = g[k], d = st.demands.find(function (q) { return q.id === k; }), a = st.adminDemands.find(function (q) { return q.id === k; });
+    x.total = d ? Math.round((d.qty || 0) * (d.rate || 2400)) : (a ? Math.round((a.requestedQty || 0) * 2400) : x.adv * 4);
+    x.season = (d && d.season) || (a && a.season) || '—';
+    x.status = d ? App._demandStatus(d) : (a ? a.approvalStatus : '—');
+    x.rejected = (a && a.approvalStatus === 'Rejected') || (d && d.approvalStatus === 'Rejected');
+    return x;
+  });
+};
+DL.payPending = function () {
+  var sc = DL.payScope(), list = DL.payDemands(sc).filter(function (x) { return x.adv > 0 && !x.bal && !x.ref && !x.rejected; });
+  list.forEach(function (x) { x.pending = Math.max(0, x.total - x.adv); });
+  var tot = function (k) { return list.reduce(function (s, x) { return s + x[k]; }, 0); };
+  var rows = list.map(function (x) {
+    return '<tr>' + DL.payWho(sc, x) + '<td>' + x.season + '</td><td>' + x.crop + '</td><td>' + x.variety + '</td><td>' + money(x.total) + '</td>'
+      + '<td style="color:#1565C0;font-weight:600;">' + money(x.adv) + '</td><td>' + x.advDate + '</td><td style="color:#E65100;font-weight:700;">' + money(x.pending) + '</td><td>' + DL.statusBadge(x.status) + '</td></tr>';
+  });
+  var cols = DL.payHead(sc, ['Season', 'Crop', 'Variety', 'Total Amount', 'Advance Paid', 'Advance Paid On', 'Balance Pending', 'Status']);
+  var foot = list.length ? '<tr style="background:#F1F8E9;font-weight:700;"><td colspan="' + (cols.length - 5) + '">Total</td><td>' + money(tot('total')) + '</td><td>' + money(tot('adv')) + '</td><td></td><td style="color:#E65100;">' + money(tot('pending')) + '</td><td></td></tr>' : '';
+  return DL.backTo(DL.shell('Total Pending Balance Amount', DL.paySub(sc, 'Balance (75%) still to be paid: ' + money(tot('pending')) + ' on ' + list.length + ' demands'), cols, rows, foot, 'No pending balance.'), sc.back, 'Back to Payments');
+};
+DL.payFull = function () {
+  var sc = DL.payScope(), list = DL.payDemands(sc).filter(function (x) { return x.bal > 0; });
+  var tot = function (f) { return list.reduce(function (s, x) { return s + f(x); }, 0); };
+  var rows = list.map(function (x) {
+    return '<tr>' + DL.payWho(sc, x) + '<td>' + x.season + '</td><td>' + x.crop + '</td><td>' + x.variety + '</td><td>' + money(x.total) + '</td>'
+      + '<td>' + money(x.adv) + '</td><td>' + x.advDate + '</td><td>' + money(x.bal) + '</td><td>' + x.balDate + '</td><td style="color:#2E7D32;font-weight:700;">' + money(x.adv + x.bal) + '</td></tr>';
+  });
+  var cols = DL.payHead(sc, ['Season', 'Crop', 'Variety', 'Total Amount', 'Advance Paid', 'Advance Paid On', 'Balance Paid', 'Balance Paid On', 'Total Paid']);
+  var paidAll = tot(function (x) { return x.adv + x.bal; });
+  var foot = list.length ? '<tr style="background:#F1F8E9;font-weight:700;"><td colspan="' + (cols.length - 6) + '">Total</td><td>' + money(tot(function (x) { return x.total; })) + '</td><td>' + money(tot(function (x) { return x.adv; })) + '</td><td></td><td>' + money(tot(function (x) { return x.bal; })) + '</td><td></td><td style="color:#2E7D32;">' + money(paidAll) + '</td></tr>' : '';
+  return DL.backTo(DL.shell('Total Full Paid Amount', DL.paySub(sc, 'Fully paid demands: ' + list.length + ' | Total paid ' + money(paidAll)), cols, rows, foot, 'No fully paid demands yet.'), sc.back, 'Back to Payments');
+};
+DL.payReport = function (page) {
+  switch (page) {
+    case 'ps-paid': return DL.payTxns('Total Paid Amount', function (p) { return p.type !== 'Refund'; }, '#2E7D32');
+    case 'ps-advance': return DL.payTxns('Total Advance Paid Amount', function (p) { return p.type === 'Advance (25%)'; }, '#1565C0');
+    case 'ps-pending': return DL.payPending();
+    case 'ps-full': return DL.payFull();
+    case 'ps-refund': return DL.payTxns('Total Refunded Amount', function (p) { return p.type === 'Refund'; }, '#C62828');
+  }
+  return '';
+};
+
+(function () {
+  var _page2 = App.renderPage.bind(App);
+  App.renderPage = function () {
+    var p = this.state.currentPage;
+    if (/^st-(total|available|allocated|dispatched|received)$/.test(p)) return DL.stockReport2(p);
+    if (/^ps-(paid|advance|pending|full|refund)$/.test(p)) return DL.payReport(p);
+    return _page2();
+  };
+  var _head2 = App.renderHeader.bind(App);
+  App.renderHeader = function () {
+    var html = _head2();
+    var t = DL.EXTRA[this.state.currentPage];
+    return t ? html.replace(/<span class="header-title">.*?<\/span>/, '<span class="header-title">' + t + '</span>') : html;
+  };
+})();

@@ -148,8 +148,8 @@
       else if (g.adv > 0 && !g.ref && !isRejected(id)) pending += Math.max(0, totalOf(id, g.adv) - g.adv);   // advance paid, balance still due
     });
     var rs = function (n) { return '\u20B9' + Number(n).toLocaleString('en-IN'); };
-    var card = function (cls, icon, value, label) {
-      return '<div class="stat-card ' + cls + '"><div class="stat-icon"><span class="material-icons">' + icon + '</span></div>'
+    var card = function (cls, icon, value, label, page) {
+      return '<div class="stat-card ' + cls + '"' + (page ? ' style="cursor:pointer;" title="Click to view report" onclick="App.openReport(\'' + page + '\')"' : '') + '><div class="stat-icon"><span class="material-icons">' + icon + '</span></div>'
         + '<div class="stat-info"><div class="value">' + value + '</div><div class="label">' + label + '</div></div></div>';
     };
     var typeBadge = function (t) {
@@ -189,11 +189,11 @@
     return '<div class="page-header"><h1>' + (isAdmin ? 'Payment Transactions' : 'Payment History') + '</h1>'
       + '<p>' + (isAdmin ? 'All payments and refunds of every society' : 'All payments made by ' + MY_SOC.name + ' (' + MY_SOC.code + ')') + '</p></div>'
       + '<div class="stats-grid">'
-      + card('', 'payments', rs(paid), 'Total Paid Amount')
-      + card('blue', 'account_balance_wallet', rs(adv), 'Total Advance Paid Amount')
-      + card('orange', 'pending_actions', rs(pending), 'Total Pending Balance Amount')
-      + card('teal', 'task_alt', rs(fullPaid), 'Total Full Paid Amount')
-      + card('red', 'currency_exchange', rs(ref), 'Total Refunded Amount')
+      + card('', 'payments', rs(paid), 'Total Paid Amount', 'ps-paid')
+      + card('blue', 'account_balance_wallet', rs(adv), 'Total Advance Paid Amount', 'ps-advance')
+      + card('orange', 'pending_actions', rs(pending), 'Total Pending Balance Amount', 'ps-pending')
+      + card('teal', 'task_alt', rs(fullPaid), 'Total Full Paid Amount', 'ps-full')
+      + card('red', 'currency_exchange', rs(ref), 'Total Refunded Amount', 'ps-refund')
       + '</div>'
       + '<div class="search-bar">'
       + '<div class="search-field"><label>Search</label><input class="form-control" placeholder="Application ID, Crop…" value="' + (f.search || '') + '" onchange="' + setF('search') + '"/></div>'

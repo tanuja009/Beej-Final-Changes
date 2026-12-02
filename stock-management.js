@@ -232,30 +232,218 @@ App._smSubRefresh = function (selectId, varieties) {
 // ═══════════════════════════════════════════════════════════
 // 5. STOCK DASHBOARD
 // ═══════════════════════════════════════════════════════════
-App.smDashboard = function () {
-  var inv = SM.inventory;
-  var total = 0, avail = 0, allocated = 0, dispatched = 0, returned = 0, damaged = 0;
-  inv.forEach(function (r) {
-    var a = App._smAvail(r);
-    total += r.opening + r.inward;
-    avail += a;
-    dispatched += r.outward;
+// Shared stock / demand figures (Quintal): used by the Stock Dashboard and the Admin Dashboard reports.
+App.smStockData = function () {
+  var qt = function (q, unit) { return (Number(q) || 0) / (unit === 'Kg' ? 100 : 1); };
+  var r2 = function (n) { return Math.round((Number(n) || 0) * 100) / 100; };
+  var st = App.state;
+
+  // ── Demands of every society: admin list + the SOC-001 demands that are only on the society side ──
+  var apprOf = function (d, adm) { return adm ? (adm.approvedQty || 0) : (d.approvedQty != null ? d.approvedQty : (d.approvalStatus === 'Approved' ? d.qty : 0)); };
+  var demands = st.adminDemands.map(function (a) {
+    var al = st.societyAllocations.find(function (x) { return x.demandId === a.id; });
+    var ord = st.dispatchOrders.find(function (o) { return o.demandId === a.id || o.id === a.dispatchOrderId || (al && o.allocId === al.id); });
+    return {
+      socCode: a.socCode, crop: a.crop, variety: a.approvedVariety || a.variety, qty: a.requestedQty || 0, approved: a.approvedQty || 0, pending: a.pendingQty || 0,
+      status: ord && (ord.status === 'Received' || ord.status === 'Dispatched') ? ord.status : a.approvalStatus
+    };
   });
-  return '<div class="page-header"><h1>Stock Dashboard</h1><p>Monitor stock summary and movements</p></div>'
+  st.demands.forEach(function (d) {
+    if (st.adminDemands.some(function (a) { return a.id === d.id; })) return;
+    var ap = apprOf(d, null);
+    demands.push({
+      socCode: 'SOC-001', status: App._demandStatus(d), crop: d.crop, variety: d.variety, qty: d.qty || 0, approved: ap,
+      pending: d.pendingQty != null ? d.pendingQty : (d.approvalStatus === 'Approved' ? 0 : d.qty || 0)
+    });
+  });
+
+  // ── Seed movements from dispatch orders: Dispatched = on the way, Received = confirmed by the society ──
+  var byCV = function (o) { return o.crop + '|' + o.variety; };
+  var dispatched = {}, received = {}, socDisp = {}, socRecv = {};
+  st.dispatchOrders.forEach(function (o) {
+    var q = Number(o.qty) || 0;
+    if (o.status === 'Dispatched') { dispatched[byCV(o)] = (dispatched[byCV(o)] || 0) + q; socDisp[o.society] = (socDisp[o.society] || 0) + q; }
+    if (o.status === 'Received') { received[byCV(o)] = (received[byCV(o)] || 0) + q; socRecv[o.society] = (socRecv[o.society] || 0) + q; }
+  });
+  // When each society received its seed: dispatch order -> society's received-stock record (date it was marked Received).
+  var recvLog = {};   // society -> [{date, qty}]
+  st.dispatchOrders.filter(function (o) { return o.status === 'Received'; }).forEach(function (o) {
+    var rs = (st.receivedStock || []).find(function (r) { return r.dispatchOrderId === o.id; })
+      || (st.receivedStock || []).find(function (r) { return !r.dispatchOrderId && r.crop === o.crop && r.variety === o.variety && Number(r.allocatedQty) === Number(o.qty); });
+    (recvLog[o.society] = recvLog[o.society] || []).push({ date: o.receivedDate || (rs && rs.receivedDate) || '', qty: Number(o.qty) || 0 });
+  });
+  // Hybrid seed goes straight from Admin to the society (no demand): Allocated until the society marks it Received.
+  var hybAlloc = {}, hybRecv = {};
+  (st.hybridAllocs || []).filter(function (h) { return h.status === 'Allocated'; }).forEach(function (h) {
+    var q = Number(h.allocQty) || 0;
+    if (h.received) hybRecv[h.variety] = (hybRecv[h.variety] || 0) + q; else hybAlloc[h.variety] = (hybAlloc[h.variety] || 0) + q;
+  });
+  // Allocated = approved quantity that has not been dispatched yet.
+  var approvedCV = {};
+  demands.forEach(function (d) { var k = d.crop + '|' + d.variety; approvedCV[k] = (approvedCV[k] || 0) + d.approved; });
+  var allocated = {};
+  Object.keys(approvedCV).forEach(function (k) { allocated[k] = Math.max(0, approvedCV[k] - (dispatched[k] || 0) - (received[k] || 0)); });
+
+  // ── Stock from Stock Entry (drafts are not stock) ──
+  var groups = {}, order = [];
+  (st.stockEntries || []).filter(function (e) { return e.status !== 'Draft'; }).forEach(function (e) {
+    var k = [e.seedType, e.finYear, e.season, e.crop, e.variety].join('|');
+    if (!groups[k]) { groups[k] = { seedType: e.seedType, finYear: e.finYear, season: e.season, crop: e.crop, variety: e.variety, total: 0 }; order.push(k); }
+    groups[k].total += qt(e.addQty, e.unit);
+  });
+  var used = {};   // movements belong to Breeder seed and are counted once per crop + variety
+  var rows = order.map(function (k) {
+    var g = groups[k], cv = g.crop + '|' + g.variety, mv = (g.seedType === 'Breeder Seed' && !used[cv]);
+    if (mv) used[cv] = true;
+    var hk = 'H|' + g.variety, hv = (g.seedType === 'Hybrid Seed' && !used[hk]);
+    if (hv) used[hk] = true;
+    // Dispatched = everything sent out (on the way + already received), so it is never less than Received.
+    g.allocated = mv ? (allocated[cv] || 0) : (hv ? (hybAlloc[g.variety] || 0) : 0);
+    g.transit = mv ? (dispatched[cv] || 0) : 0;
+    g.received = mv ? (received[cv] || 0) : (hv ? (hybRecv[g.variety] || 0) : 0);
+    g.dispatched = g.transit + g.received;
+    g.total = r2(g.total);
+    g.available = r2(Math.max(0, g.total - g.allocated - g.dispatched));
+    return g;
+  });
+  var sum = function (key) { return r2(rows.reduce(function (s, r) { return s + r[key]; }, 0)); };
+  var totals = { total: sum('total'), allocated: sum('allocated'), dispatched: sum('dispatched'), transit: sum('transit'), received: sum('received'), available: sum('available') };
+  return { qt: qt, r2: r2, demands: demands, rows: rows, totals: totals, socDisp: socDisp, socRecv: socRecv, recvLog: recvLog };
+};
+
+App.smDashboard = function () {
+  var D = App.smStockData(), qt = D.qt, r2 = D.r2, st = App.state;
+  var demands = D.demands, rows = D.rows, totals = D.totals, socDisp = D.socDisp, socRecv = D.socRecv, recvLog = D.recvLog;
+  var fd = function (d) { return d ? (App.fmtDate ? App.fmtDate(d) : d) : 'date not recorded'; };
+
+  var card = function (cls, icon, v, label, page) {
+    return '<div class="stat-card ' + cls + ' sm-stat-sm"' + (page ? ' style="cursor:pointer;" title="Click to view report" onclick="App.openReport(\'' + page + '\')"' : '') + '><div class="stat-icon"><span class="material-icons">' + icon + '</span></div><div class="stat-info"><div class="value">' + v.toLocaleString() + ' Quintal</div><div class="label">' + label + '</div></div></div>';
+  };
+
+  // ── Society wise demand report ──
+  var socRows = (st.societies || []).map(function (s) {
+    var mine = demands.filter(function (d) { return d.socCode === s.code; });
+    var add = function (k) { return r2(mine.reduce(function (t2, d) { return t2 + d[k]; }, 0)); };
+    return {
+      name: s.name, district: s.district, count: mine.length, demanded: add('qty'), approved: add('approved'), pending: add('pending'),
+      dispatched: r2((socDisp[s.name] || 0) + (socRecv[s.name] || 0)), received: r2(socRecv[s.name] || 0), transit: r2(socDisp[s.name] || 0),
+      log: (recvLog[s.name] || []).slice().sort(function (a, b) { return String(a.date).localeCompare(String(b.date)); })
+    };
+  });
+  var sTot = function (k) { return r2(socRows.reduce(function (t2, r) { return t2 + r[k]; }, 0)); };
+  var socHead = ['Society', 'District', 'Demands Raised', 'Demanded Qty (Qt)', 'Approved Qty (Qt)', 'Pending Qty (Qt)', 'Dispatched Qty (Qt)', 'Received On'];
+  // "Received On": every receipt as "date (qty)"; seed still on the way is listed too.
+  var recvText = function (r) {
+    var parts = r.log.map(function (x) { return fd(x.date) + ' (' + x.qty + ' Qt)'; });
+    if (r.transit) parts.push('on the way (' + r.transit + ' Qt)');
+    return parts.length ? parts.join(', ') : '—';
+  };
+  var socMatrix = socRows.map(function (r) { return [r.name, r.district, r.count, r.demanded, r.approved, r.pending, r.dispatched, recvText(r)]; });
+  var socFoot = [['Total', '', sTot('count'), sTot('demanded'), sTot('approved'), sTot('pending'), sTot('dispatched'), '']];
+  App._reportData = App._reportData || {};
+  App._reportData['sm-society-demand'] = { title: 'Society Wise Demand Report', subtitle: 'Demands raised by each society', head: socHead, rows: socMatrix, foot: socFoot };
+  var btns = typeof App.reportButtons === 'function' ? App.reportButtons('sm-society-demand') : '';
+  // ── Charts: demand, stock, society ──
+  var palette = ['#4CAF50', '#2196F3', '#FB8C00', '#9C27B0', '#F44336', '#00ACC1', '#8D6E63'];
+  var stColor = { 'Approved': '#4CAF50', 'Partially Approved': '#2196F3', 'Pending': '#FB8C00', 'Under Review': '#FFB300', 'Hold': '#9C27B0', 'Rejected': '#F44336', 'Dispatched': '#00ACC1', 'Received': '#2E7D32' };
+  var stCount = {};
+  demands.forEach(function (d) { stCount[d.status] = (stCount[d.status] || 0) + 1; });
+  var statusItems = Object.keys(stCount).map(function (k, i) { return { label: k, value: stCount[k], color: stColor[k] || palette[i % palette.length] }; });
+  // ── ONE stock chart: Total stock, Breeder seed and Hybrid seed, each split by stage (stacked) ──
+  var typeRows = function (type) { return rows.filter(function (r) { return r.seedType === type; }); };
+  var stage = function (list, k) { return r2(list.reduce(function (s, r) { return s + r[k]; }, 0)); };
+  var stockCols = [['Total Stock', rows], ['Breeder Seed', typeRows('Breeder Seed')], ['Hybrid Seed', typeRows('Hybrid Seed')]].map(function (x) {
+    return {
+      label: x[0], total: stage(x[1], 'total'), segs: [
+        { name: 'Received', color: '#FB8C00', v: stage(x[1], 'received') }, { name: 'In Transit', color: '#00ACC1', v: stage(x[1], 'transit') },
+        { name: 'Allocated', color: '#2196F3', v: stage(x[1], 'allocated') }, { name: 'Available', color: '#4CAF50', v: stage(x[1], 'available') }]
+    };
+  });
+  var stockChart = (function () {
+    var W = 360, H = 250, L = 42, B = 32, T = 22, pw = W - L - 10, ph = H - B - T;
+    var max = Math.max(1, Math.max.apply(null, stockCols.map(function (c) { return c.total; })));
+    var step = Math.pow(10, Math.floor(Math.log10(max))), top = Math.ceil(max / step) * step;
+    var y = function (v) { return T + ph - (v / top) * ph; };
+    var g = '';
+    for (var k = 0; k <= 4; k++) { var v = top / 4 * k; g += '<line x1="' + L + '" y1="' + y(v) + '" x2="' + (W - 10) + '" y2="' + y(v) + '" stroke="#E0E0E0"/><text x="' + (L - 5) + '" y="' + (y(v) + 3) + '" text-anchor="end" font-size="9" fill="#9E9E9E">' + Math.round(v) + '</text>'; }
+    var grp = pw / stockCols.length, bw = Math.min(54, grp * 0.5);
+    stockCols.forEach(function (c, i) {
+      var cx = L + grp * i + grp / 2, acc = 0;
+      c.segs.forEach(function (s) {
+        if (!s.v) return;
+        var y0 = y(acc), y1 = y(acc + s.v);
+        g += '<rect x="' + (cx - bw / 2) + '" y="' + y1 + '" width="' + bw + '" height="' + Math.max(0, y0 - y1) + '" fill="' + s.color + '" stroke="#fff" stroke-width="1"><title>' + c.label + ' - ' + s.name + ': ' + s.v + ' Qt</title></rect>';
+        if (y0 - y1 > 13) g += '<text x="' + cx + '" y="' + ((y0 + y1) / 2 + 3) + '" text-anchor="middle" font-size="9" font-weight="700" fill="#fff">' + s.v + '</text>';
+        acc += s.v;
+      });
+      g += '<text x="' + cx + '" y="' + (y(acc) - 5) + '" text-anchor="middle" font-size="10" font-weight="700" fill="#333">' + c.total + '</text>';
+      g += '<text x="' + cx + '" y="' + (H - B + 15) + '" text-anchor="middle" font-size="10.5" fill="#333">' + c.label + '</text>';
+    });
+    var leg = ['Available', 'Allocated', 'In Transit', 'Received'].map(function (n) {
+      var col = stockCols[0].segs.filter(function (s) { return s.name === n; })[0].color;
+      return '<span style="display:inline-flex;align-items:center;gap:5px;margin:0 8px 3px 0;font-size:0.76rem;color:#444;"><span style="width:11px;height:11px;border-radius:2px;background:' + col + ';"></span>' + n + '</span>';
+    }).join('');
+    return App._chartCard('Stock', 'Total stock, Breeder seed and Hybrid seed by stage (Quintal)', '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="Stock chart">' + g + '</svg><div style="text-align:center;margin-top:4px;">' + leg + '</div>');
+  })();
+
+  // ── ONE society chart: demanded, approved, dispatched, with the date each society received its seed ──
+  var socChart = (function () {
+    var W = 360, H = 270, L = 38, B = 70, T = 20, pw = W - L - 8, ph = H - B - T;
+    var max = Math.max(1, Math.max.apply(null, socRows.map(function (r) { return Math.max(r.demanded, r.approved, r.dispatched); })));
+    var step = Math.pow(10, Math.floor(Math.log10(max))), top = Math.ceil(max / step) * step;
+    var y = function (v) { return T + ph - (v / top) * ph; };
+    var g = '';
+    for (var k = 0; k <= 4; k++) { var v = top / 4 * k; g += '<line x1="' + L + '" y1="' + y(v) + '" x2="' + (W - 8) + '" y2="' + y(v) + '" stroke="#E0E0E0"/><text x="' + (L - 4) + '" y="' + (y(v) + 3) + '" text-anchor="end" font-size="9" fill="#9E9E9E">' + Math.round(v) + '</text>'; }
+    var series = [['Demanded', '#FB8C00', 'demanded'], ['Approved', '#4CAF50', 'approved'], ['Dispatched', '#00ACC1', 'dispatched']];
+    var grp = pw / socRows.length, bw = Math.min(20, grp * 0.24);
+    socRows.forEach(function (r, i) {
+      var cx = L + grp * i + grp / 2, x0 = cx - bw * 1.5;
+      series.forEach(function (s, j) {
+        var h = (r[s[2]] / top) * ph, x = x0 + bw * j;
+        var tip = s[0] + ' - ' + r.name + ': ' + r[s[2]] + ' Qt' + (s[2] === 'dispatched' ? ' | ' + recvText(r) : '');
+        g += '<rect x="' + x + '" y="' + (T + ph - h) + '" width="' + (bw - 2) + '" height="' + Math.max(h, r[s[2]] > 0 ? 1 : 0) + '" rx="2" fill="' + s[1] + '"><title>' + tip + '</title></rect>';
+        g += '<text x="' + (x + (bw - 2) / 2) + '" y="' + (T + ph - h - 3) + '" text-anchor="middle" font-size="8.5" font-weight="700" fill="#444">' + r[s[2]] + '</text>';
+      });
+      var base = H - B + 14;
+      g += '<text x="' + cx + '" y="' + base + '" text-anchor="middle" font-size="10" font-weight="600" fill="#333">' + String(r.name).split(' ')[0] + '</text>';
+      // when the dispatched seed was received (one line per receipt) + seed still on the way
+      var lines = r.log.map(function (x) { return 'Recd ' + fd(x.date); });
+      if (r.transit) lines.push(r.transit + ' Qt on the way');
+      if (!lines.length) lines = ['-'];
+      lines.slice(0, 3).forEach(function (ln, m) { g += '<text x="' + cx + '" y="' + (base + 12 + m * 10) + '" text-anchor="middle" font-size="7.5" fill="' + (/way/.test(ln) ? '#E65100' : '#1565C0') + '">' + ln + '</text>'; });
+    });
+    var leg = series.map(function (s) { return '<span style="display:inline-flex;align-items:center;gap:5px;margin:0 8px 3px 0;font-size:0.76rem;color:#444;"><span style="width:11px;height:11px;border-radius:2px;background:' + s[1] + ';"></span>' + s[0] + '</span>'; }).join('');
+    return App._chartCard('Society Wise Demand', 'Demanded, approved and dispatched quantity (Qt). Blue text under a society = date the dispatched seed was received', '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="Society wise demand chart">' + g + '</svg><div style="text-align:center;margin-top:4px;">' + leg + '</div>');
+  })();
+
+  var charts = '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:20px;margin-top:20px;">'
+    + App._pieChart('Demands by Status', 'All societies, status wise', statusItems, true)
+    + stockChart
+    + socChart
+    + '</div>';
+
+  var num = function (v, c) { return '<td style="font-weight:600;' + (c ? 'color:' + c + ';' : '') + '">' + v + '</td>'; };
+
+  return '<div class="page-header"><h1>Stock Dashboard</h1><p>Stock position and demands raised by societies</p></div>'
     + '<div class="stats-grid sm-stats-compact">'
-    + '<div class="stat-card sm-stat-sm"><div class="stat-icon"><span class="material-icons">warehouse</span></div><div class="stat-info"><div class="value">' + total.toLocaleString() + ' Quintal</div><div class="label">Total Stock</div></div></div>'
-    + '<div class="stat-card sm-stat-sm"><div class="stat-icon"><span class="material-icons">inventory</span></div><div class="stat-info"><div class="value">' + avail.toLocaleString() + ' Quintal</div><div class="label">Available Stock</div></div></div>'
-    + '<div class="stat-card blue sm-stat-sm"><div class="stat-icon"><span class="material-icons">lock</span></div><div class="stat-info"><div class="value">' + allocated + ' Quintal</div><div class="label">Allocated Stock</div></div></div>'
-    + '<div class="stat-card teal sm-stat-sm"><div class="stat-icon"><span class="material-icons">local_shipping</span></div><div class="stat-info"><div class="value">' + dispatched.toLocaleString() + ' Quintal</div><div class="label">Dispatched Stock</div></div></div>'
+    + card('', 'warehouse', totals.total, 'Total Stock', 'st-total')
+    + card('', 'inventory', totals.available, 'Available Stock', 'st-available')
+    + card('blue', 'lock', totals.allocated, 'Allocated Stock', 'st-allocated')
+    + card('teal', 'local_shipping', totals.dispatched, 'Dispatched Stock', 'st-dispatched')
+    + card('orange', 'inventory_2', totals.received, 'Total Received Stock', 'st-received')
     + '</div>'
-    + '<div class="card" style="margin-top:20px;"><div class="card-header"><h3>Stock Summary</h3></div>'
+
+    + charts
+
+    // Society wise demand report
+    + '<div class="card" style="margin-top:20px;"><div class="card-header" style="display:flex;justify-content:space-between;align-items:center;"><h3>Society Wise Demand Report</h3>' + btns + '</div>'
     + '<div class="card-body" style="padding:0;"><div class="table-wrap"><table>'
-    + '<thead><tr><th>Procurement Year</th><th>Season</th><th>Crop</th><th>Variety</th><th>Available</th></tr></thead><tbody>'
-    + inv.map(function (r) {
-      var a = App._smAvail(r);
-      return '<tr><td>' + (r.finYear || App._lineFinYear()) + '</td><td>' + r.season + '</td><td><b>' + r.crop + '</b></td><td>' + r.variety + '</td>'
-        + '<td style="font-weight:700;color:' + (a > 0 ? '#2E7D32' : '#C62828') + ';">' + a + ' Quintal</td></tr>';
+    + '<thead><tr>' + socHead.map(function (h) { return '<th>' + h + '</th>'; }).join('') + '</tr></thead><tbody>'
+    + socRows.map(function (r) {
+      return '<tr><td><b>' + r.name + '</b></td><td>' + r.district + '</td>' + num(r.count) + num(r.demanded + ' Qt') + num(r.approved ? r.approved + ' Qt' : '—', '#2E7D32')
+        + num(r.pending ? r.pending + ' Qt' : '—', '#E65100') + num(r.dispatched ? r.dispatched + ' Qt' : '—', '#00838F') + '<td style="font-size:0.8rem;color:#1565C0;">' + recvText(r) + '</td></tr>';
     }).join('')
+    + '<tr style="background:#F1F8E9;font-weight:700;"><td colspan="2">Total</td><td>' + sTot('count') + '</td><td>' + sTot('demanded') + ' Qt</td><td style="color:#2E7D32;">' + sTot('approved') + ' Qt</td><td style="color:#E65100;">' + sTot('pending') + ' Qt</td><td>' + sTot('dispatched') + ' Qt</td><td></td></tr>'
     + '</tbody></table></div></div></div>';
 };
 

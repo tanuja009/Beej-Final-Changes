@@ -412,11 +412,8 @@ App.smRenderHybridForm = function (mode) {
     + '</div></div>'
 
     /* Section 3 */
-    + '<div class="form-section"><div class="form-section-title"><span class="material-icons">tune</span> Status &amp; Remarks</div>'
-    + '<div class="form-grid">'
-    + App._smFld('Status', 'hf-status', 'select', ['Draft', 'Allocated'], v('status', 'Draft'), true)
-    + '</div>'
-    + '<div class="form-group" style="margin-top:12px;"><label>Remarks</label>'
+    + '<div class="form-section"><div class="form-section-title"><span class="material-icons">tune</span> Remarks</div>'
+    + '<div class="form-group"><label>Remarks</label>'
     + '<textarea id="hf-remarks" class="form-control" rows="2" placeholder="Optional notes">' + v('remarks') + '</textarea>'
     + '</div></div>'
 
@@ -449,7 +446,6 @@ App.smRenderHybridView = function () {
     + row('Allocated Quantity (Qt)', r.allocQty)
     + row('Expected Production Qty (Qt)', r.expectedProd)
     + row('Allocation Date', r.allocDate)
-    + row('Status', r.status)
     + row('Remarks', r.remarks)
     + '</div>'
     + '<div class="card-header" style="border-top:1px solid #E0E0E0;border-bottom:none;justify-content:flex-end;">'
@@ -488,14 +484,15 @@ App.smHybridSave = function (mode) {
     finYear: finYear, season: season, variety: variety, parentVariety: App._smGet('hf-parent'),
     society: society, socCode: 'SOC-XXX', allocQty: allocQty, expectedProd: expProd,
     allocDate: aDate, remarks: App._smGet('hf-remarks'),
-    status: App._smGet('hf-status') || 'Draft',
+    // No status field on the form: a saved allocation is 'Allocated' (an existing Cancelled one stays Cancelled).
+    status: (existing && existing.status === 'Cancelled') ? 'Cancelled' : 'Allocated',
     createdBy: (App.state.currentUser && App.state.currentUser.name) || 'Admin',
     createdAt: existing ? existing.createdAt : now,
     updatedAt: now
   };
   if (isEdit) {
     var idx = App.state.hybridAllocs.findIndex(function (r) { return r.id === App.state.hybridSelId; });
-    if (idx > -1) App.state.hybridAllocs[idx] = rec;
+    if (idx > -1) App.state.hybridAllocs[idx] = Object.assign({}, App.state.hybridAllocs[idx], rec);
     App._smToast('Allocation updated successfully!');
   } else {
     App.state.hybridAllocs.unshift(rec);

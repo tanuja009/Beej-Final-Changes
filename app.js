@@ -2914,17 +2914,46 @@ const App = {
     // Resolve the dispatch order (if any) linked to a demand.
     const dispatchOf = dem => this.state.dispatchOrders.find(o => o.demandId === dem.id || o.id === dem.dispatchOrderId);
 
+    // ── Filters (kept in state so they survive re-renders) ──
+    const f = this.state.adminDemandFilter || (this.state.adminDemandFilter = { search: '', society: '', district: '', season: '', crop: '', variety: '', pay: '', status: '', from: '', to: '' });
+    const stageOf = dem => {
+      const ord = dispatchOf(dem);
+      if (dem.approvalStatus === 'Rejected') return dem.refunded ? 'Refunded' : 'Refund Due';
+      if (ord && ord.status === 'Received') return (this.state.demands.find(x => x.id === dem.id) || {}).fullyPaid ? 'Full Paid (100%)' : 'Advance Paid (25%)';
+      if (dem.approvalStatus === 'Approved' || dem.approvalStatus === 'Partially Approved' || (ord && ord.status === 'Dispatched')) return 'Advance Paid (25%)';
+      return 'Pending';
+    };
+    const uniq = k => [...new Set(d.map(x => x[k]).filter(Boolean))].sort();
+    const q = (f.search || '').trim().toLowerCase();
+    const list = d.filter(x =>
+      (!q || [x.society, x.socCode, x.crop, x.variety, x.district].join(' ').toLowerCase().includes(q))
+      && (!f.society || x.society === f.society) && (!f.district || x.district === f.district)
+      && (!f.season || x.season === f.season) && (!f.crop || x.crop === f.crop) && (!f.variety || x.variety === f.variety)
+      && (!f.status || x.approvalStatus === f.status) && (!f.pay || stageOf(x) === f.pay)
+      && (!f.from || String(x.date) >= f.from) && (!f.to || String(x.date) <= f.to));
+    const opt = (arr, sel, all) => '<option value="">' + all + '</option>' + arr.map(v => '<option value="' + v + '"' + (v === sel ? ' selected' : '') + '>' + v + '</option>').join('');
+    const varOpts = [...new Set(d.filter(x => !f.crop || x.crop === f.crop).map(x => x.variety).filter(Boolean))].sort();
+    const fld = (label, inner) => '<div class="search-field"><label>' + label + '</label>' + inner + '</div>';
+    const sel = (key, arr, all) => '<select class="form-control" onchange="App.setAdmDemFilter(\'' + key + '\',this.value)">' + opt(arr, f[key], all) + '</select>';
+    const filterBar = '<div class="search-bar" style="margin-bottom:16px;flex-wrap:wrap;">'
+      + fld('Search', '<input class="form-control" placeholder="Society, crop, variety…" value="' + (f.search || '').replace(/"/g, '&quot;') + '" onchange="App.setAdmDemFilter(\'search\',this.value)">')
+      + fld('Society', sel('society', uniq('society'), 'All Societies'))
+      + fld('District', sel('district', uniq('district'), 'All Districts'))
+      + fld('Season', sel('season', uniq('season'), 'All Seasons'))
+      + fld('Crop', sel('crop', uniq('crop'), 'All Crops'))
+      + fld('Variety', sel('variety', varOpts, 'All Varieties'))
+      + fld('Approval', sel('status', ['Pending', 'Approved', 'Partially Approved', 'Hold', 'Rejected'], 'All Status'))
+      + fld('Payment', sel('pay', ['Pending', 'Advance Paid (25%)', 'Full Paid (100%)', 'Refund Due', 'Refunded'], 'All Payments'))
+      + fld('From Date', '<input type="date" class="form-control" value="' + (f.from || '') + '" onchange="App.setAdmDemFilter(\'from\',this.value)">')
+      + fld('To Date', '<input type="date" class="form-control" value="' + (f.to || '') + '" onchange="App.setAdmDemFilter(\'to\',this.value)">')
+      + '<div class="search-field"><label>&nbsp;</label><button class="btn btn-gray btn-sm" onclick="App.resetAdmDemFilter()"><span class="material-icons">clear</span> Reset</button></div>'
+      + '</div>';
+
     return `
+    ${filterBar}
     <div class="card">
       <div class="card-header">
-        <h3>All Society Demands</h3>
-        <div style="display:flex;gap:8px;">
-          <select class="form-control" style="padding:6px 10px;font-size:0.82rem;width:170px;" onchange="App.filterAdminDemands(this.value)">
-            <option value="">All Status</option>
-            <option>Pending</option><option>Approved</option>
-            <option>Partially Approved</option><option>Rejected</option><option>Hold</option>
-          </select>
-        </div>
+        <h3>All Society Demands <span style="color:#757575;font-weight:400;font-size:0.85rem;">(${list.length === d.length ? d.length + ' records' : list.length + ' of ' + d.length + ' records'})</span></h3>
       </div>
       <div class="card-body" style="padding:0;">
         <div class="table-wrap">
@@ -2937,7 +2966,7 @@ const App = {
               </tr>
             </thead>
             <tbody>
-              ${d.map(dem => {
+              ${list.length === 0 ? '<tr><td colspan="8" style="text-align:center;padding:30px;color:#9E9E9E;">No demands match the selected filters.</td></tr>' : list.map(dem => {
       const ord = dispatchOf(dem);
       const isApproved = dem.approvalStatus === 'Approved' || dem.approvalStatus === 'Partially Approved';
       const canApprove = dem.approvalStatus === 'Pending' || dem.approvalStatus === 'Hold';
@@ -3163,6 +3192,16 @@ const App = {
     this.markReceived(ord.id);
   },
 
+  setAdmDemFilter(key, val) {
+    const f = this.state.adminDemandFilter || (this.state.adminDemandFilter = {});
+    f[key] = val;
+    if (key === 'crop') f.variety = '';
+    this.render();
+  },
+  resetAdmDemFilter() {
+    this.state.adminDemandFilter = { search: '', society: '', district: '', season: '', crop: '', variety: '', pay: '', status: '', from: '', to: '' };
+    this.render();
+  },
   filterAdminDemands(status) {
     document.querySelectorAll('#admin-demand-table tbody tr').forEach(row => {
       row.style.display = (!status || row.innerText.includes(status)) ? '' : 'none';

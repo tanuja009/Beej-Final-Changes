@@ -36,6 +36,43 @@
     },
   ];
 
+  // ── Hybrid allocation money calculation (Rs): seed price x qty, + 10% handling charges ──
+  App._hfCalc = function (qty, price) {
+    var q = Number(qty) || 0, p = Number(price) || 0, r = function (n) { return Math.round(n * 100) / 100; };
+    var seed = r(q * p), handling = r(seed * 0.10);
+    return { seed: seed, handling: handling, total: r(seed + handling) };
+  };
+  // Male + female: each qty x its own price; handling = 10% of (male + female) amount. Unit is Quintal.
+  App._hfCalc2 = function (mq, mp, fq, fp) {
+    var r = function (n) { return Math.round(n * 100) / 100; };
+    var m = r((Number(mq) || 0) * (Number(mp) || 0)), f = r((Number(fq) || 0) * (Number(fp) || 0));
+    var seed = r(m + f), handling = r(seed * 0.10);
+    return { male: m, female: f, seed: seed, handling: handling, total: r(seed + handling), qty: r((Number(mq) || 0) + (Number(fq) || 0)) };
+  };
+  // Older records (one quantity + one price): split into male / female quantity with the same price.
+  App._hfMigrate = function () {
+    (App.state.hybridAllocs || []).forEach(function (h) {
+      if (h.maleQty !== undefined || h.femaleQty !== undefined) return;
+      var t = App._hfTypesOf ? App._hfTypesOf(h) : [];
+      var hasM = t.indexOf('Male') > -1, hasF = t.indexOf('Female') > -1, q = Number(h.allocQty) || 0, p = Number(h.seedPrice) || 0;
+      if (hasM && hasF) { h.maleQty = Math.round(q * 0.4 * 100) / 100; h.femaleQty = Math.round((q - h.maleQty) * 100) / 100; }
+      else if (hasM) { h.maleQty = q; h.femaleQty = 0; } else { h.maleQty = 0; h.femaleQty = q; }
+      h.malePrice = hasM ? p : 0; h.femalePrice = hasF || !hasM ? p : 0;
+      var c = App._hfCalc2(h.maleQty, h.malePrice, h.femaleQty, h.femalePrice);
+      Object.assign(h, { maleAmount: c.male, femaleAmount: c.female, seedAmount: c.seed, handlingCharges: c.handling, totalAmount: c.total, allocQty: c.qty, unit: 'Quintal' });
+    });
+  };
+  [{ crop: 'Maize', area: 25, male: 'DMRH-202', female: 'R-301', src: 'University', price: 3500, mobile: '9876543210' },
+  { crop: 'Maize', area: 15, male: 'PAC-A1', female: 'PAC-B1', src: 'Research Institute', price: 3200, mobile: '9823401234' },
+  { crop: 'Maize', area: 10, male: 'NK-M2', female: 'R-301', src: 'Research Institute', price: 3300, mobile: '9765432109' }].forEach(function (d, i) {
+    var h = App.state.hybridAllocs[i]; if (!h) return;
+    var c = App._hfCalc(h.allocQty, d.price);
+    Object.assign(h, {
+      crop: d.crop, area: d.area, maleParent: d.male, femaleParent: d.female, parentVariety: d.male + ' x ' + d.female, sourceType: d.src,
+      seedPrice: d.price, seedAmount: c.seed, handlingCharges: c.handling, totalAmount: c.total, societyMobile: d.mobile
+    });
+  });
+
   App.state.fcSeedStock = [
     {
       id: 'FCS-001', memberId: 'MBR-001', memberName: 'Ramesh Kumar', seedType: 'Foundation', finYear: '2024-2025', season: 'Kharif',
@@ -147,7 +184,8 @@
       '</div>',
 
       '<div class="nav-section"><div class="nav-section-title">Seed Stock</div>',
-      (function () { var on = ['soc-fc-list', 'soc-fc-add', 'soc-fc-edit', 'soc-fc-view'].indexOf(p) > -1; return '<div class="nav-item' + (on ? ' active' : '') + '" onclick="App.navigate(\'soc-fc-list\')"><span class="material-icons">inventory_2</span><span>Foundation &amp; Certified Seed</span></div>'; }()),
+      (function () { var on = ['soc-fc-list', 'soc-fc-add', 'soc-fc-edit', 'soc-fc-view', 'soc-fc-sathi'].indexOf(p) > -1; return '<div class="nav-item' + (on ? ' active' : '') + '" onclick="App.navigate(\'soc-fc-list\')"><span class="material-icons">inventory_2</span><span>Foundation &amp; Certified Seed</span></div>'; }()),
+      (function () { var on = p === 'soc-hybrid' || p === 'soc-hybrid-view'; return '<div class="nav-item' + (on ? ' active' : '') + '" onclick="App.navigate(\'soc-hybrid\')"><span class="material-icons">grass</span><span>Hybrid Seed Management</span></div>'; }()),
       '</div>',
 
       '<div class="nav-section"><div class="nav-section-title">Reports</div>',
@@ -258,11 +296,11 @@ App._smToast = function (msg, err) {
 };
 
 /* Build a form-group row */
-App._smFld = function (label, id, type, opts, val, req, ph) {
+App._smFld = function (label, id, type, opts, val, req, ph, extra) {
   var star = req ? ' <span style="color:#F44336">*</span>' : '';
   var inp = '';
   if (type === 'select') {
-    inp = '<select id="' + id + '" class="form-control">'
+    inp = '<select id="' + id + '" class="form-control"' + (extra || '') + '>'
       + '<option value="">Select...</option>'
       + (opts || []).map(function (o) {
         return '<option value="' + o + '"' + (val === o ? ' selected' : '') + '>' + o + '</option>';
@@ -273,7 +311,7 @@ App._smFld = function (label, id, type, opts, val, req, ph) {
       + (val || '') + '</textarea>';
   } else {
     inp = '<input type="' + type + '" id="' + id + '" class="form-control"'
-      + ' value="' + (val || '') + '" placeholder="' + (ph || '') + '"/>';
+      + ' value="' + (val || '') + '" placeholder="' + (ph || '') + '"' + (extra || '') + '/>';
   }
   return '<div class="form-group"><label>' + label + star + '</label>'
     + inp
@@ -284,6 +322,35 @@ App._smFld = function (label, id, type, opts, val, req, ph) {
 // ══════════════════════════════════════════════
 // 7. HYBRID SEED MANAGEMENT — LIST
 // ══════════════════════════════════════════════
+// All fields of a hybrid seed allocation, in form order. The View page shows every one of them (the list shows only the key columns).
+App._hfFields = [
+  ['Procurement Year', function (r) { return r.finYear; }],
+  ['Season', function (r) { return r.season; }],
+  ['Crop Name', function (r) { return r.crop; }],
+  ['Hybrid Seed Variety', function (r) { return r.variety; }],
+  ['Parental Seed Variety', function (r) { return r.parentalType; }],
+  ['Male Parent Variety', function (r) { return r.maleParent; }],
+  ['Female Parent Variety', function (r) { return r.femaleParent; }],
+  ['Area (Hectare)', function (r) { return r.area; }],
+  ['Society Name', function (r) { return r.society; }],
+  ['Society Mobile Number', function (r) { return r.societyMobile; }],
+  ['Source Type', function (r) { return r.sourceType; }],
+  ['Unit', function () { return 'Quintal'; }],
+  ['Male Allocated Quantity (Qt)', function (r) { return r.maleQty ? r.maleQty : ''; }],
+  ['Female Allocated Quantity (Qt)', function (r) { return r.femaleQty ? r.femaleQty : ''; }],
+  ['Total Allocated Quantity (Qt)', function (r) { return r.allocQty; }],
+  ['Expected Production Qty (Qt)', function (r) { return r.expectedProd; }],
+  ['Allocation Date', function (r) { return r.allocDate; }],
+  ['Male Seed Price (\u20B9 / Quintal)', function (r) { return r.maleQty ? App._hfMoney(r.malePrice) : ''; }],
+  ['Male Seed Amount', function (r) { return r.maleQty ? App._hfMoney(r.maleAmount) : ''; }],
+  ['Female Seed Price (\u20B9 / Quintal)', function (r) { return r.femaleQty ? App._hfMoney(r.femalePrice) : ''; }],
+  ['Female Seed Amount', function (r) { return r.femaleQty ? App._hfMoney(r.femaleAmount) : ''; }],
+  ['Total Seed Amount (Male + Female)', function (r) { return r.seedAmount == null ? '' : App._hfMoney(r.seedAmount); }],
+  ['Handling Charges (10%)', function (r) { return r.handlingCharges == null ? '' : App._hfMoney(r.handlingCharges); }],
+  ['Total Amount', function (r) { return r.totalAmount == null ? '' : '<b style="color:#1B5E20;">' + App._hfMoney(r.totalAmount) + '</b>'; }],
+  ['Remarks', function (r) { return r.remarks; }]
+];
+
 App.smRenderHybridList = function () {
   var f = this.state.hybridFilter;
   var all = this.state.hybridAllocs;
@@ -292,8 +359,7 @@ App.smRenderHybridList = function () {
       && (!f.status || r.status === f.status)
       && (!f.society || r.society.toLowerCase().indexOf(f.society.toLowerCase()) > -1)
       && (!f.search || r.id.toLowerCase().indexOf(f.search.toLowerCase()) > -1
-        || r.variety.toLowerCase().indexOf(f.search.toLowerCase()) > -1
-        || r.society.toLowerCase().indexOf(f.search.toLowerCase()) > -1);
+        || [r.variety, r.society, r.crop, r.maleParent, r.femaleParent, r.societyMobile, r.sourceType].join(' ').toLowerCase().indexOf(f.search.toLowerCase()) > -1);
   });
 
   var seasons = ['Kharif', 'Rabi', 'Summer'];
@@ -307,7 +373,7 @@ App.smRenderHybridList = function () {
   /* Filter bar */
   html += '<div class="search-bar" style="margin-bottom:16px;">'
     + '<div class="search-field"><label>Search</label>'
-    + '<input class="form-control" placeholder="ID, Variety, Society..." value="' + (f.search || '') + '" oninput="App.state.hybridFilter.search=this.value;App.render()"/></div>'
+    + '<input class="form-control" placeholder="Crop, Variety, Society..." value="' + (f.search || '') + '" oninput="App.state.hybridFilter.search=this.value;App.render()"/></div>'
     + '<div class="search-field"><label>Season</label>'
     + '<select class="form-control" onchange="App.state.hybridFilter.season=this.value;App.render()">'
     + '<option value="">All Seasons</option>'
@@ -334,9 +400,8 @@ App.smRenderHybridList = function () {
     + '<button class="btn btn-danger btn-sm"><span class="material-icons">picture_as_pdf</span> PDF</button>'
     + '</div></div>'
     + '<div class="card-body" style="padding:0;"><div class="table-wrap"><table>'
-    + '<thead><tr><th>ID</th><th>Proc. Year</th><th>Season</th><th>Variety</th>'
-    + '<th>Society</th><th>Alloc Qty</th><th>Exp. Prod.</th><th>Alloc Date</th>'
-    + '<th>Status</th><th>Actions</th></tr></thead><tbody>';
+    + '<thead><tr><th>Proc. Year</th><th>Season</th><th>Crop</th><th>Hybrid Variety</th><th>Society</th>'
+    + '<th>Alloc Qty</th><th>Total Amount</th><th>Alloc Date</th><th>Status</th><th>Actions</th></tr></thead><tbody>';
 
   if (rows.length === 0) {
     html += '<tr><td colspan="10" style="text-align:center;padding:40px;color:#9E9E9E;">No records found.</td></tr>';
@@ -344,16 +409,17 @@ App.smRenderHybridList = function () {
     rows.forEach(function (r) {
       var act = (r.activeStatus || 'Active');
       html += '<tr>'
-        + '<td><b>' + r.id + '</b></td>'
         + '<td>' + (r.finYear || '—') + '</td>'
         + '<td>' + r.season + '</td>'
+        + '<td>' + (r.crop || '—') + '</td>'
         + '<td><div style="font-weight:500;">' + r.variety + '</div>'
-        + (r.parentVariety ? '<div style="font-size:.72rem;color:#9E9E9E;">Parent: ' + r.parentVariety + '</div>' : '') + '</td>'
+        + (r.maleParent || r.femaleParent ? '<div style="font-size:.72rem;color:#9E9E9E;">' + (r.maleParent || '—') + ' x ' + (r.femaleParent || '—') + '</div>' : '') + '</td>'
         + '<td>' + r.society + '</td>'
         + '<td style="font-weight:600;color:#2E7D32;">' + r.allocQty + ' Qt</td>'
-        + '<td>' + r.expectedProd + ' Qt</td>'
+        + '<td style="font-weight:700;color:#1B5E20;">' + (r.totalAmount == null ? '—' : App._hfMoney(r.totalAmount)) + '</td>'
         + '<td style="font-size:.82rem;">' + r.allocDate + '</td>'
-        + '<td><span class="badge ' + (act === 'Active' ? 'badge-success' : 'badge-danger') + '">' + act + '</span></td>'
+        + '<td><span class="badge ' + (act === 'Active' ? 'badge-success' : 'badge-danger') + '">' + act + '</span>'
+        + (App._hfRespBadge ? '<div style="margin-top:4px;">' + App._hfRespBadge(r) + '</div>' : '') + '</td>'
         + '<td><div class="action-btns">'
         + '<button class="btn btn-info btn-sm" title="View" onclick="App.state.hybridSelId=\'' + r.id + '\';App.navigate(\'admin-hybrid-view\')">'
         + '<span class="material-icons" style="font-size:14px;">visibility</span></button>'
@@ -378,6 +444,66 @@ App.smRenderHybridList = function () {
 // ══════════════════════════════════════════════
 // 8. HYBRID SEED — FORM (Add / Edit)
 // ══════════════════════════════════════════════
+// Male / Female parent variety text boxes: filled from Hybrid Seed Variety when Male / Female is selected (or typed).
+// Shown only when its type (Male / Female) is ticked in "Parental Seed Variety".
+App._hfParentField = function (label, id, show, val) {
+  var ph = id === 'hf-male' ? 'Enter male parent variety' : 'Enter female parent variety';
+  return '<div class="form-group" id="' + id + '-wrap"' + (show ? '' : ' style="display:none;"') + '><label>' + label + ' <span style="color:#F44336">*</span></label>'
+    + '<input type="text" id="' + id + '" class="form-control" value="' + String(val || '').replace(/"/g, '&quot;') + '" placeholder="' + ph + '" autocomplete="off"/>'
+    + '<div id="smerr-' + id + '" style="display:none;color:#C62828;font-size:.78rem;margin-top:4px;"></div></div>';
+};
+App._hfMoney = function (n) { return '\u20B9 ' + Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
+App._hfAuto = function (label, id, val, strong) {
+  return '<div class="form-group"><label>' + label + '</label><input type="text" id="' + id + '" class="form-control" readonly value="' + App._hfMoney(val) + '" style="background:#f5f5f5;color:#1B5E20;font-weight:' + (strong ? '700' : '600') + ';"/></div>';
+};
+// "Parental Seed Variety" multi-select (Male / Female): show only the parent text box(es) that are ticked.
+App.smHybridParentType = function (sel) {
+  sel = sel || App.msValues('hf-ptype');
+  [['Male', 'hf-male'], ['Female', 'hf-female'], ['Male', 'hf-mqty'], ['Female', 'hf-fqty'], ['Male', 'hf-mprice'], ['Female', 'hf-fprice'], ['Male', 'hf-mamt'], ['Female', 'hf-famt']].forEach(function (x) {
+    var w = document.getElementById(x[1] + '-wrap');
+    if (w) w.style.display = sel.indexOf(x[0]) > -1 ? '' : 'none';
+  });
+  if (sel.length) App._smErr('hf-ptype', '');
+  App.smHybridCalc();
+};
+// Number input / read-only money box that can be hidden with its parent type.
+App._hfNum = function (label, id, val, show, ph) {
+  return '<div class="form-group" id="' + id + '-wrap"' + (show ? '' : ' style="display:none;"') + '><label>' + label + ' <span style="color:#F44336">*</span></label>'
+    + '<input type="number" id="' + id + '" class="form-control" value="' + (val === undefined || val === null || val === 0 && !show ? '' : val) + '" placeholder="' + (ph || '') + '" oninput="App.smHybridCalc()"/>'
+    + '<div id="smerr-' + id + '" style="display:none;color:#C62828;font-size:.78rem;margin-top:4px;"></div></div>';
+};
+App._hfAutoW = function (label, id, val, show) {
+  return App._hfAuto(label, id, val).replace('<div class="form-group">', '<div class="form-group" id="' + id + '-wrap"' + (show ? '' : ' style="display:none;"') + '>');
+};
+App._hfFormCalc = function () {
+  var t = App.msValues('hf-ptype'), g = function (id) { return App._smGet(id); };
+  var hasM = t.indexOf('Male') > -1, hasF = t.indexOf('Female') > -1;
+  return App._hfCalc2(hasM ? g('hf-mqty') : 0, hasM ? g('hf-mprice') : 0, hasF ? g('hf-fqty') : 0, hasF ? g('hf-fprice') : 0);
+};
+// Saved types for a record ("Male, Female" or older single values / parents present).
+App._hfTypesOf = function (rec) {
+  if (!rec) return [];
+  var t = String(rec.parentalType || '').split(',').map(function (s) { return s.trim(); }).filter(function (s) { return s === 'Male' || s === 'Female'; });
+  if (rec.maleParent && t.indexOf('Male') < 0) t.push('Male');
+  if (rec.femaleParent && t.indexOf('Female') < 0) t.push('Female');
+  return ['Male', 'Female'].filter(function (s) { return t.indexOf(s) > -1; });
+};
+// Society chosen: fetch its mobile number from the society registration.
+App.smHybridSocietyChange = function () {
+  var name = App._smGet('hf-society');
+  var reg = (App.state.regSocieties || []).find(function (r) { return !r.deleted && r.societyName === name; });
+  var el = document.getElementById('hf-mobile');
+  if (el) el.value = reg && reg.mobileNumber ? reg.mobileNumber : '';
+};
+// Quantity or price typed: refresh Seed Amount, Handling Charges and Total.
+App.smHybridCalc = function () {
+  var c = App._hfFormCalc();
+  var q = document.getElementById('hf-allocqty'); if (q) q.value = String(c.qty);
+  [['hf-mamt', c.male], ['hf-famt', c.female], ['hf-seedamt', c.seed], ['hf-handling', c.handling], ['hf-total', c.total]].forEach(function (x) {
+    var el = document.getElementById(x[0]); if (el) el.value = App._hfMoney(x[1]);
+  });
+};
+
 App.smRenderHybridForm = function (mode) {
   var isEdit = mode === 'edit';
   var rec = isEdit ? this.state.hybridAllocs.find(function (r) { return r.id === App.state.hybridSelId; }) : null;
@@ -385,11 +511,23 @@ App.smRenderHybridForm = function (mode) {
 
   var seasons = ['Kharif', 'Rabi', 'Summer'];
   var societies = ['Rampur Krishi Samiti', 'Sehora Kisan Sabha', 'Bargaon Beej Samiti', 'Patan Krishi Vikas Samiti'];
+  var sources = ['University', 'Research Institute'];
+  var crops = ((App.state.sm && App.state.sm.crops) || []).filter(function (c) { return c.status === 'Active'; }).map(function (c) { return c.name; });
+  if (rec && rec.crop && crops.indexOf(rec.crop) < 0) crops.push(rec.crop);
+  var RS = '\u20B9';
+  if (rec) App._hfMigrate();
   // Procurement Year is auto-filled: current FY for a new allocation, the saved FY (or current, if none) when editing.
   var finYear = (rec && rec.finYear) || App._lineFinYear();
+  // Parental Seed Variety multi-select: on first render of an edit, tick the saved types.
+  if (!App.state._ms['hf-ptype']) App.msSetValues('hf-ptype', App._hfTypesOf(rec));
+  var ptypes = App.msValues('hf-ptype');
+  var sM = ptypes.indexOf('Male') > -1, sF = ptypes.indexOf('Female') > -1;
+  var calc = App._hfCalc2(sM && rec ? rec.maleQty : 0, sM && rec ? rec.malePrice : 0, sF && rec ? rec.femaleQty : 0, sF && rec ? rec.femalePrice : 0);
+  var nz = function (x) { return x ? x : ''; };
 
   return '<div class="page-header"><h1>' + (isEdit ? 'Edit' : 'New') + ' Hybrid Seed Allocation</h1>'
     + '<p>' + (isEdit ? 'Update allocation details.' : 'Create a new hybrid seed allocation for a society.') + '</p></div>'
+    + (isEdit && App._hfReturnBanner ? App._hfReturnBanner(rec) : '')
     + '<div class="card"><div class="card-body">'
 
     /* Section 1 */
@@ -398,18 +536,43 @@ App.smRenderHybridForm = function (mode) {
     + '<div class="form-group"><label>Procurement Year</label>'
     + '<input type="text" id="hf-finyear" class="form-control" value="' + finYear + '" readonly style="background:#f5f5f5;color:#2E7D32;font-weight:600;"/></div>'
     + App._smFld('Season', 'hf-season', 'select', seasons, v('season'), true)
-    + App._smFld('Hybrid Seed Variety', 'hf-variety', 'text', null, v('variety'), true, 'e.g. DKC-9144')
-    + App._smFld('Parent Seed Variety (if applicable)', 'hf-parent', 'text', null, v('parentVariety'), false, 'e.g. DMRH-202')
-    + App._smFld('Society Name', 'hf-society', 'select', societies, v('society'), true)
+    + App._smFld('Crop Name', 'hf-crop', 'text', null, v('crop'), true, 'Enter crop name')
+    + App._smFld('Hybrid Seed Variety', 'hf-variety', 'text', null, v('variety'), true, 'Enter hybrid seed variety')
+    + '<div class="form-group"><label>Parental Seed Variety <span style="color:#F44336">*</span></label>'
+    + App.msRender('hf-ptype', ['Male', 'Female'], false, '', App.smHybridParentType, 'Parent')
+    + '<div id="smerr-hf-ptype" style="display:none;color:#C62828;font-size:.78rem;margin-top:4px;"></div></div>'
+    + App._hfParentField('Male Parent Variety', 'hf-male', ptypes.indexOf('Male') > -1, v('maleParent'))
+    + App._hfParentField('Female Parent Variety', 'hf-female', ptypes.indexOf('Female') > -1, v('femaleParent'))
+    + App._smFld('Area (Hectare)', 'hf-area', 'number', null, v('area'), true, 'e.g. 25')
+    + App._smFld('Society Name', 'hf-society', 'select', societies, v('society'), true, '', ' onchange="App.smHybridSocietyChange()"')
+    + App._smFld('Society Mobile Number', 'hf-mobile', 'text', null, v('societyMobile'), false, 'Fetched from society', ' readonly style="background:#f5f5f5;color:#1B5E20;font-weight:600;"')
+    + App._smFld('Source Type', 'hf-source', 'select', sources, v('sourceType'), true)
     + '</div></div>'
 
     /* Section 2 */
     + '<div class="form-section"><div class="form-section-title"><span class="material-icons">scale</span> Quantity &amp; Dates</div>'
     + '<div class="form-grid">'
-    + App._smFld('Allocated Quantity (Qt)', 'hf-allocqty', 'number', null, v('allocQty'), true, 'Quintals')
+    + '<div class="form-group"><label>Unit</label><input type="text" class="form-control" value="Quintal" readonly style="background:#f5f5f5;font-weight:600;"/></div>'
+    + App._hfNum('Male Allocated Quantity (Qt)', 'hf-mqty', rec ? nz(rec.maleQty) : '', sM, 'Quintals')
+    + App._hfNum('Female Allocated Quantity (Qt)', 'hf-fqty', rec ? nz(rec.femaleQty) : '', sF, 'Quintals')
+    + '<div class="form-group"><label>Total Allocated Quantity (Qt)</label><input type="text" id="hf-allocqty" class="form-control" value="' + calc.qty + '" readonly style="background:#f5f5f5;color:#1B5E20;font-weight:700;"/>'
+    + '<div id="smerr-hf-allocqty" style="display:none;color:#C62828;font-size:.78rem;margin-top:4px;"></div></div>'
     + App._smFld('Expected Production Qty (Qt)', 'hf-expprod', 'number', null, v('expectedProd'), true, 'Quintals')
     + App._smFld('Allocation Date', 'hf-allocdate', 'date', null, v('allocDate'), true)
     + '</div></div>'
+
+    /* Section 2b: price and charges */
+    + '<div class="form-section"><div class="form-section-title"><span class="material-icons">payments</span> Seed Price &amp; Charges</div>'
+    + '<div class="form-grid">'
+    + App._hfNum('Male Seed Price (' + RS + ' / Quintal)', 'hf-mprice', rec ? nz(rec.malePrice) : '', sM, 'e.g. 3500')
+    + App._hfAutoW('Male Seed Amount (Qty x Price)', 'hf-mamt', calc.male, sM)
+    + App._hfNum('Female Seed Price (' + RS + ' / Quintal)', 'hf-fprice', rec ? nz(rec.femalePrice) : '', sF, 'e.g. 3200')
+    + App._hfAutoW('Female Seed Amount (Qty x Price)', 'hf-famt', calc.female, sF)
+    + App._hfAuto('Total Seed Amount (Male + Female)', 'hf-seedamt', calc.seed)
+    + App._hfAuto('Handling Charges (10% of Total)', 'hf-handling', calc.handling)
+    + App._hfAuto('Total Amount', 'hf-total', calc.total, true)
+    + '</div>'
+    + '<div style="font-size:.75rem;color:#757575;margin-top:6px;">Unit is Quintal for both. Total Amount = Male Seed Amount + Female Seed Amount + 10% Handling Charges.</div></div>'
 
     /* Section 3 */
     + '<div class="form-section"><div class="form-section-title"><span class="material-icons">tune</span> Remarks</div>'
@@ -438,15 +601,7 @@ App.smRenderHybridView = function () {
   return '<div class="page-header"><h1>Hybrid Seed Allocation Details</h1></div>'
     + '<div class="card" style="max-width:700px;">'
     + '<div class="card-body">'
-    + row('Procurement Year', r.finYear)
-    + row('Season', r.season)
-    + row('Hybrid Seed Variety', r.variety)
-    + row('Parent Seed Variety (if applicable)', r.parentVariety)
-    + row('Society Name', r.society)
-    + row('Allocated Quantity (Qt)', r.allocQty)
-    + row('Expected Production Qty (Qt)', r.expectedProd)
-    + row('Allocation Date', r.allocDate)
-    + row('Remarks', r.remarks)
+    + App._hfFields.map(function (f) { return row(f[0], f[1](r)); }).join('')
     + '</div>'
     + '<div class="card-header" style="border-top:1px solid #E0E0E0;border-bottom:none;justify-content:flex-end;">'
     + '<div style="display:flex;gap:8px;">'
@@ -460,8 +615,13 @@ App.smRenderHybridView = function () {
 // ══════════════════════════════════════════════
 App.smHybridSave = function (mode) {
   var isEdit = mode === 'edit';
-  var errIds = ['hf-season', 'hf-variety', 'hf-society', 'hf-allocqty', 'hf-expprod', 'hf-allocdate'];
+  var errIds = ['hf-season', 'hf-crop', 'hf-variety', 'hf-ptype', 'hf-male', 'hf-female', 'hf-area', 'hf-society', 'hf-source', 'hf-allocqty', 'hf-expprod', 'hf-allocdate', 'hf-mqty', 'hf-fqty', 'hf-mprice', 'hf-fprice'];
   App._smClearErr(errIds);
+  var ptypes = App.msValues('hf-ptype');
+  var hasMale = ptypes.indexOf('Male') > -1, hasFemale = ptypes.indexOf('Female') > -1;
+  // Only the ticked parent box(es) are read; a hidden box is ignored.
+  var crop = App._smGet('hf-crop'), male = hasMale ? App._smGet('hf-male') : '', female = hasFemale ? App._smGet('hf-female') : '', source = App._smGet('hf-source');
+  var area = parseFloat(App._smGet('hf-area')) || 0, price = parseFloat(App._smGet('hf-price')) || 0;
   var season = App._smGet('hf-season');
   var variety = App._smGet('hf-variety');
   var society = App._smGet('hf-society');
@@ -470,18 +630,35 @@ App.smHybridSave = function (mode) {
   var aDate = App._smGet('hf-allocdate');
   var finYear = App._smGet('hf-finyear') || App._lineFinYear();
   var ok = true;
+  if (!crop) { App._smErr('hf-crop', 'Crop is required.'); ok = false; }
   if (!season) { App._smErr('hf-season', 'Season is required.'); ok = false; }
   if (!variety) { App._smErr('hf-variety', 'Variety is required.'); ok = false; }
+  if (!ptypes.length) { App._smErr('hf-ptype', 'Select Male, Female or both.'); ok = false; }
+  if (hasMale && !male) { App._smErr('hf-male', 'Male parent variety is required.'); ok = false; }
+  if (hasFemale && !female) { App._smErr('hf-female', 'Female parent variety is required.'); ok = false; }
+  else if (male && female && male.toLowerCase() === female.toLowerCase()) { App._smErr('hf-female', 'Female parent must be different from the male parent.'); ok = false; }
+  if (!area || area <= 0) { App._smErr('hf-area', 'Area must be greater than 0.'); ok = false; }
   if (!society) { App._smErr('hf-society', 'Society is required.'); ok = false; }
-  if (!allocQty) { App._smErr('hf-allocqty', 'Allocated qty is required.'); ok = false; }
+  if (!source) { App._smErr('hf-source', 'Source type is required.'); ok = false; }
+  var num = function (id) { return parseFloat(App._smGet(id)) || 0; };
+  var mq = hasMale ? num('hf-mqty') : 0, mp = hasMale ? num('hf-mprice') : 0, fq = hasFemale ? num('hf-fqty') : 0, fp = hasFemale ? num('hf-fprice') : 0;
+  if (hasMale && mq <= 0) { App._smErr('hf-mqty', 'Male allocated quantity is required.'); ok = false; }
+  if (hasMale && mp <= 0) { App._smErr('hf-mprice', 'Male seed price per quintal is required.'); ok = false; }
+  if (hasFemale && fq <= 0) { App._smErr('hf-fqty', 'Female allocated quantity is required.'); ok = false; }
+  if (hasFemale && fp <= 0) { App._smErr('hf-fprice', 'Female seed price per quintal is required.'); ok = false; }
+  var c2 = App._hfCalc2(mq, mp, fq, fp);
+  allocQty = c2.qty;
   if (!expProd) { App._smErr('hf-expprod', 'Expected production required.'); ok = false; }
   if (!aDate) { App._smErr('hf-allocdate', 'Allocation date is required.'); ok = false; }
   if (!ok) return;
+  var calcRec = c2;
   var now = new Date().toISOString().slice(0, 10);
   var existing = isEdit ? App.state.hybridAllocs.find(function (r) { return r.id === App.state.hybridSelId; }) : null;
   var rec = {
     id: isEdit ? App.state.hybridSelId : App._smNextId(App.state.hybridAllocs, 'HSA-'),
-    finYear: finYear, season: season, variety: variety, parentVariety: App._smGet('hf-parent'),
+    finYear: finYear, crop: crop, season: season, variety: variety, maleParent: male, femaleParent: female, parentalType: ptypes.join(', '), parentVariety: [male, female].filter(Boolean).join(' x '), area: area, sourceType: source,
+    unit: 'Quintal', maleQty: mq, femaleQty: fq, malePrice: mp, femalePrice: fp, maleAmount: c2.male, femaleAmount: c2.female,
+    seedPrice: allocQty ? Math.round(c2.seed / allocQty * 100) / 100 : 0, seedAmount: calcRec.seed, handlingCharges: calcRec.handling, totalAmount: calcRec.total, societyMobile: App._smGet('hf-mobile'),
     society: society, socCode: 'SOC-XXX', allocQty: allocQty, expectedProd: expProd,
     allocDate: aDate, remarks: App._smGet('hf-remarks'),
     // No status field on the form: a saved allocation is 'Allocated' (an existing Cancelled one stays Cancelled).
@@ -523,6 +700,16 @@ App.smHybridToggleActive = function (id) {
 //     A record = seed allocated to a member for one crop variety, plus the
 //     produce procured back from that member. One Unit applies to both quantities.
 // ══════════════════════════════════════════════
+// Demo: more breeder seed given to members, so the F&C Variety list has data for several crops.
+(function () {
+  var d = App.state.distributionRecords || (App.state.distributionRecords = []);
+  [
+    { receiptNo: 'RCP-003', memberId: 'MBR-001', memberName: 'Ramesh Kumar', mobile: '9876543210', village: 'Rampur', finYear: '2024-2025', season: 'Rabi', seedType: 'Breeder', crop: 'Mustard', variety: 'Pusa Bold', qty: 0.5, unit: 'Quintal', date: '2024-10-22', status: 'Completed' },
+    { receiptNo: 'RCP-004', memberId: 'MBR-001', memberName: 'Ramesh Kumar', mobile: '9876543210', village: 'Rampur', finYear: '2024-2025', season: 'Rabi', seedType: 'Breeder', crop: 'Mustard', variety: 'RH-30', qty: 40, unit: 'Kg', date: '2024-10-22', status: 'Completed' },
+    { receiptNo: 'RCP-005', memberId: 'MBR-002', memberName: 'Sunita Devi', mobile: '9876543211', village: 'Sehora', finYear: '2024-2025', season: 'Rabi', seedType: 'Breeder', crop: 'Wheat', variety: 'GW-322', qty: 1.5, unit: 'Quintal', date: '2024-10-15', status: 'Completed' },
+    { receiptNo: 'RCP-006', memberId: 'MBR-003', memberName: 'Dinesh Patel', mobile: '9876543212', village: 'Bargaon', finYear: '2024-2025', season: 'Rabi', seedType: 'Breeder', crop: 'Gram (Chickpea)', variety: 'JG-315', qty: 80, unit: 'Kg', date: '2024-11-02', status: 'Completed' }
+  ].forEach(function (r) { if (!d.some(function (x) { return x.receiptNo === r.receiptNo; })) d.push(r); });
+}());
 App._fcSeedTypes = ['Foundation', 'Certified'];
 App._fcSeasons = ['Kharif', 'Rabi', 'Summer'];
 App._fcCrops = ['Wheat', 'Paddy (Rice)', 'Maize', 'Bajra (Pearl Millet)', 'Jowar (Sorghum)', 'Gram (Chickpea)', 'Pigeon Pea (Arhar)', 'Soybean', 'Groundnut', 'Mustard', 'Sunflower', 'Cotton', 'Sugarcane', 'Moong (Green Gram)', 'Urad (Black Gram)', 'Lentil (Masoor)', 'Barley', 'Oat'];
@@ -570,20 +757,97 @@ App._fcMemberHistoryHtml = function (memberId, excludeId) {
     + '<div class="table-wrap"><table><thead><tr><th>Proc. Year</th><th>Season</th><th>Seed Type</th><th>Crop</th><th>Variety</th><th>Quantity</th></tr></thead><tbody>' + body + '</tbody></table></div></div>';
 };
 // Member picked / changed → show that member's earlier seed in the panel under the member fields.
+// Crops of the breeder seed given to a member (Breeder Seeds Distribution to Member).
+App._fcBreederCrops = function (memberId) {
+  var out = [];
+  if (!memberId) return out;
+  (App.state.distributionRecords || []).forEach(function (r) {
+    if (r.memberId === memberId && (!r.seedType || r.seedType === 'Breeder') && r.crop && out.indexOf(r.crop) < 0) out.push(r.crop);
+  });
+  return out;
+};
+App._fcCropOptions = function (memberId, sel) {
+  var crops = App._fcBreederCrops(memberId);
+  if (sel && crops.indexOf(sel) < 0) crops.unshift(sel);   // keep a saved record's crop when editing
+  var ph = !memberId ? 'Select Member first' : crops.length ? 'Select...' : 'No breeder seed given to this member';
+  return '<option value="">' + ph + '</option>' + crops.map(function (c) { return '<option value="' + c + '"' + (c === sel ? ' selected' : '') + '>' + c + '</option>'; }).join('');
+};
 App.onFCMemberChange = function () {
-  var el = document.getElementById('fc-member'), box = document.getElementById('fc-member-history');
-  if (!box) return;
-  box.innerHTML = App._fcMemberHistoryHtml(el ? el.value : '', App.state.currentPage === 'soc-fc-edit' ? App.state.fcSelId : '');
+  // Crop list = crops of the breeder seed given to this member; keep the chosen crop if it is still in the list.
+  var mem = document.getElementById('fc-member'), crop = document.getElementById('fc-crop');
+  if (crop) {
+    var memberId = mem ? mem.value : '', cur = crop.value;
+    if (App._fcBreederCrops(memberId).indexOf(cur) < 0) cur = '';
+    crop.innerHTML = App._fcCropOptions(memberId, cur);
+    crop.value = cur;
+  }
+  App.onFCCropChange();   // variety list = breeder varieties given to this member for the crop
+};
+
+// Breeder seed varieties given to a member for a crop (Breeder Seeds Distribution to Member), one entry per variety with the total quantity.
+App._fcBreederVarieties = function (memberId, crop) {
+  if (!memberId || !crop) return [];
+  var key = App._cropKey(crop), map = {}, out = [];
+  (App.state.distributionRecords || []).forEach(function (r) {
+    if (r.memberId !== memberId || (r.seedType && r.seedType !== 'Breeder') || App._cropKey(r.crop) !== key) return;
+    var unit = r.unit === 'Kg' ? 'Kg' : 'Quintal';
+    var k = r.variety + '|' + unit;
+    if (!map[k]) { map[k] = { variety: r.variety, qty: 0, unit: unit, given: [] }; out.push(map[k]); }
+    map[k].qty = Math.round((map[k].qty + (Number(r.qty) || 0)) * 100) / 100;
+    map[k].given.push(r.season + ' ' + r.finYear);
+  });
+  return out;
+};
+App._fcBreederNames = function (memberId, crop) {
+  var names = [];
+  App._fcBreederVarieties(memberId, crop).forEach(function (b) { if (names.indexOf(b.variety) < 0) names.push(b.variety); });
+  return names;
+};
+App._fcVarietyPlaceholder = function (memberId, crop) {
+  return !memberId ? 'Select Member first' : !crop ? 'Select Crop first' : 'No breeder seed of this crop given to this member';
+};
+// Line under the Variety field: which breeder varieties of this crop the member received.
+App._fcBreederInfoHtml = function (memberId, crop) {
+  if (!memberId || !crop) return '';
+  var list = App._fcBreederVarieties(memberId, crop);
+  var m = (App.state.members || []).filter(function (x) { return x.id === memberId; })[0];
+  var who = m ? m.name : memberId;
+  if (!list.length) return '<div style="font-size:.76rem;color:#E65100;margin-top:4px;">No breeder seed of ' + crop + ' has been given to ' + who + '.</div>';
+  return '';
+};
+// Selected varieties -> breeder quantity allotted to the member for each (shown in "Breeder Seed Qty Allotted").
+App._fcSelectedVarieties = function () {
+  var el = document.getElementById('fc-variety');
+  if (el && el.tagName === 'SELECT') return el.value ? [el.value] : [];
+  return App.msValues('fc-variety');
+};
+App._fcBreederQtyHtml = function (memberId, crop, selected) {
+  var list = App._fcBreederVarieties(memberId, crop).filter(function (b) { return selected.indexOf(b.variety) > -1; });
+  if (!selected.length) return '<span style="color:#9E9E9E;font-weight:400;">Select a variety</span>';
+  if (!list.length) return '<span style="color:#9E9E9E;font-weight:400;">No breeder seed allotted</span>';
+  return list.map(function (b) { return '<div>' + b.variety + ': <b>' + b.qty + ' ' + b.unit + '</b></div>'; }).join('');
+};
+App._fcRefreshBreederQty = function () {
+  var box = document.getElementById('fc-breeder-qty'); if (!box) return;
+  var g = function (id) { var e = document.getElementById(id); return e ? e.value : ''; };
+  box.innerHTML = App._fcBreederQtyHtml(g('fc-member'), g('fc-crop'), App._fcSelectedVarieties());
 };
 
 App.onFCCropChange = function () {
   var crop = document.getElementById('fc-crop') ? document.getElementById('fc-crop').value : '';
+  var memEl = document.getElementById('fc-member'), memberId = memEl ? memEl.value : '';
+  var names = App._fcBreederNames(memberId, crop);
+  var info = document.getElementById('fc-breeder-info');
+  if (info) info.innerHTML = App._fcBreederInfoHtml(memberId, crop);
   var el = document.getElementById('fc-variety');
   if (el && el.tagName === 'SELECT') {
-    el.innerHTML = '<option value="">Select Variety</option>' + App._fcVarietyNames(crop, '').map(function (o) { return '<option value="' + o + '">' + o + '</option>'; }).join('');
+    var cur = el.value;
+    el.innerHTML = '<option value="">' + (names.length ? 'Select Variety' : App._fcVarietyPlaceholder(memberId, crop)) + '</option>'
+      + names.map(function (o) { return '<option value="' + o + '"' + (o === cur ? ' selected' : '') + '>' + o + '</option>'; }).join('');
+    App._fcRefreshBreederQty();
     return;
   }
-  App.msRender('fc-variety', App.varietiesForCrop(crop), !crop, 'Select Crop first', App._fcVarietiesChanged);
+  App.msRender('fc-variety', names, !names.length, App._fcVarietyPlaceholder(memberId, crop), App._fcVarietiesChanged);
   App._msRefresh('fc-variety');
   App._fcVarietiesChanged();
 };
@@ -591,6 +855,7 @@ App.onFCCropChange = function () {
 App._fcVarietiesChanged = function () {
   var err = document.getElementById('smerr-fc-variety');
   if (err) err.style.display = 'none';
+  App._fcRefreshBreederQty();
 };
 
 App.smRenderFCList = function () {
@@ -607,8 +872,10 @@ App.smRenderFCList = function () {
   var html = '<div class="page-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">'
     + '<div><h1>Foundation &amp; Certified Seed Management</h1>'
     + '<p>Allocate foundation and certified seed to members and track the produce procured</p></div>'
+    + '<div style="display:flex;gap:10px;flex-wrap:wrap;">'
+    + '<button class="btn btn-info" onclick="App.navigate(\'soc-fc-sathi\')"><span class="material-icons">cloud_sync</span> SATHI Portal Data</button>'
     + '<button class="btn btn-primary" onclick="App.navigate(\'soc-fc-add\')"><span class="material-icons">add</span> New Foundation and Certified Seed Entry</button>'
-    + '</div>';
+    + '</div></div>';
 
   /* Filter bar */
   html += '<div class="search-bar" style="margin-bottom:16px;">'
@@ -677,17 +944,23 @@ App.smRenderFCForm = function (mode) {
     + '</select><div id="smerr-fc-member" style="display:none;color:#C62828;font-size:.78rem;margin-top:4px;"></div></div>';
 
   // Variety: single select when editing one record, crop-wise multi-select when adding (one record per variety).
-  var varietyField = '<div class="form-group"><label>Variety <span style="color:#F44336">*</span></label>'
+  // Options = breeder varieties given to the selected member for the selected crop.
+  var bNames = App._fcBreederNames(v('memberId'), v('crop'));
+  if (isEdit && v('variety') && bNames.indexOf(v('variety')) < 0) bNames.unshift(v('variety'));
+  var varietyField = '<div class="form-group"><label>Variety (Breeder Seed Given) <span style="color:#F44336">*</span></label>'
     + (isEdit
-      ? '<select id="fc-variety" class="form-control"><option value="">Select Variety</option>'
-      + App._fcVarietyNames(v('crop'), v('variety')).map(function (o) { return '<option value="' + o + '"' + (v('variety') === o ? ' selected' : '') + '>' + o + '</option>'; }).join('')
+      ? '<select id="fc-variety" class="form-control" onchange="App._fcVarietiesChanged()"><option value="">' + (bNames.length ? 'Select Variety' : App._fcVarietyPlaceholder(v('memberId'), v('crop'))) + '</option>'
+      + bNames.map(function (o) { return '<option value="' + o + '"' + (v('variety') === o ? ' selected' : '') + '>' + o + '</option>'; }).join('')
       + '</select>'
-      : App.msRender('fc-variety', App.varietiesForCrop(v('crop')), !v('crop'), 'Select Crop first', App._fcVarietiesChanged)
-      + App.msHint('Select one or more varieties. One record is created per variety with the same details.'))
+      : App.msRender('fc-variety', bNames, !bNames.length, App._fcVarietyPlaceholder(v('memberId'), v('crop')), App._fcVarietiesChanged)
+      + App.msHint('Only breeder varieties given to this member for the selected crop are listed. One record is created per variety.'))
+    + '<div id="fc-breeder-info">' + App._fcBreederInfoHtml(v('memberId'), v('crop')) + '</div>'
     + '<div id="smerr-fc-variety" style="display:none;color:#C62828;font-size:.78rem;margin-top:4px;"></div></div>';
 
-  var cropField = App._smFld('Crop', 'fc-crop', 'select', App._fcCrops, v('crop'), true)
-    .replace('<select id="fc-crop" class="form-control">', '<select id="fc-crop" class="form-control" onchange="App.onFCCropChange()">');
+  // Crop: only the crops of the breeder seed given to the selected member.
+  var cropField = '<div class="form-group"><label>Crop <span style="color:#F44336">*</span></label>'
+    + '<select id="fc-crop" class="form-control" onchange="App.onFCCropChange()">' + App._fcCropOptions(v('memberId'), v('crop')) + '</select>'
+    + '<div id="smerr-fc-crop" style="display:none;color:#C62828;font-size:.78rem;margin-top:4px;"></div></div>';
 
   return '<div class="page-header"><h1>' + (isEdit ? 'Edit' : 'New') + ' Foundation and Certified Seed Entry</h1>'
     + '<p>' + (isEdit ? 'Update the seed entry and produce details.' : 'Record foundation or certified seed given to a member and the produce procured.') + '</p></div>'
@@ -703,7 +976,10 @@ App.smRenderFCForm = function (mode) {
     + App._smFld('Season', 'fc-season', 'select', App._fcSeasons, v('season'), true)
     + cropField
     + varietyField
-    + '<div id="fc-member-history" style="grid-column:1/-1;">' + App._fcMemberHistoryHtml(rec ? rec.memberId : '', rec ? rec.id : '') + '</div>'
+    + '<div class="form-group"><label>Breeder Seed Qty Allotted</label>'
+    + '<div id="fc-breeder-qty" class="form-control" style="background:#f5f5f5;color:#1B5E20;font-weight:600;height:auto;min-height:38px;">'
+    + App._fcBreederQtyHtml(v('memberId'), v('crop'), isEdit ? (v('variety') ? [v('variety')] : []) : App.msValues('fc-variety')) + '</div>'
+    + '<div style="font-size:.72rem;color:#757575;margin-top:4px;">Breeder seed given to this member for the selected variety.</div></div>'
     + '</div></div>'
 
     /* Section 2 */
@@ -711,8 +987,7 @@ App.smRenderFCForm = function (mode) {
     + '<div class="form-grid">'
     + App._smFld('Allocated Date', 'fc-allocdate', 'date', null, v('allocDate', today), true)
     + App._smFld('Procurement Date', 'fc-procdate', 'date', null, v('procDate'), false)
-    + App._smFld('Unit (for Allocated &amp; Produce Quantity)', 'fc-unit', 'select', App._fcUnits(), v('unit', 'Quintal'), true)
-    + App._smFld('Allocated Quantity', 'fc-allocqty', 'number', null, v('allocQty'), true, 'e.g. 2.5')
+    + App._smFld('Unit (for Produce Quantity)', 'fc-unit', 'select', App._fcUnits(), v('unit', 'Quintal'), true)
     + App._smFld('Produce Quantity', 'fc-prodqty', 'number', null, v('produceQty'), false, 'e.g. 18')
     + '</div>'
     + '<div style="font-size:.75rem;color:#757575;margin-top:6px;">Procurement Date and Produce Quantity can be left blank until the produce is procured.</div></div>'
@@ -759,7 +1034,7 @@ App.smRenderFCView = function () {
 // ══════════════════════════════════════════════
 App.smFCSave = function (mode) {
   var isEdit = mode === 'edit';
-  App._smClearErr(['fc-member', 'fc-seedtype', 'fc-season', 'fc-crop', 'fc-variety', 'fc-allocdate', 'fc-procdate', 'fc-unit', 'fc-allocqty', 'fc-prodqty']);
+  App._smClearErr(['fc-member', 'fc-seedtype', 'fc-season', 'fc-crop', 'fc-variety', 'fc-allocdate', 'fc-procdate', 'fc-unit', 'fc-prodqty']);
 
   var memberId = App._smGet('fc-member');
   var seedType = App._smGet('fc-seedtype');
@@ -771,7 +1046,16 @@ App.smFCSave = function (mode) {
   var allocDate = App._smGet('fc-allocdate');
   var procDate = App._smGet('fc-procdate');
   var unit = App._smGet('fc-unit');
-  var allocQty = parseFloat(App._smGet('fc-allocqty'));
+  // Allocated quantity is not entered: it is the breeder seed given to the member for the variety, in the chosen unit.
+  var allocFor = function (variety) {
+    var q = null;
+    App._fcBreederVarieties(memberId, crop).forEach(function (b) {
+      if (b.variety !== variety) return;
+      var inUnit = b.unit === unit ? b.qty : (unit === 'Kg' ? b.qty * 100 : b.qty / 100);
+      q = Math.round(((q || 0) + inUnit) * 1000) / 1000;
+    });
+    return q;
+  };
   var prodRaw = App._smGet('fc-prodqty');
   var produceQty = prodRaw === '' ? null : parseFloat(prodRaw);
 
@@ -787,7 +1071,6 @@ App.smFCSave = function (mode) {
   if (!varieties.length) { App._smErr('fc-variety', 'Variety is required.'); ok = false; }
   if (!allocDate) { App._smErr('fc-allocdate', 'Allocated date is required.'); ok = false; }
   if (!unit) { App._smErr('fc-unit', 'Unit is required.'); ok = false; }
-  if (isNaN(allocQty) || allocQty <= 0) { App._smErr('fc-allocqty', 'Allocated quantity must be greater than 0.'); ok = false; }
   if (produceQty !== null && (isNaN(produceQty) || produceQty < 0)) { App._smErr('fc-prodqty', 'Produce quantity must be 0 or more.'); ok = false; }
   if (procDate && allocDate && procDate < allocDate) { App._smErr('fc-procdate', 'Procurement date cannot be before the allocated date.'); ok = false; }
   if (!ok) return;
@@ -799,7 +1082,9 @@ App.smFCSave = function (mode) {
     if (!existing) return;
     Object.assign(existing, {
       memberId: memberId, memberName: memberName, seedType: seedType, finYear: finYear, season: season, crop: crop, variety: varieties[0],
-      allocDate: allocDate, procDate: procDate, unit: unit, allocQty: allocQty, produceQty: produceQty, updatedAt: now
+      allocDate: allocDate, procDate: procDate, unit: unit, produceQty: produceQty, updatedAt: now,
+      // keep the saved quantity (converted to the unit) when no breeder record exists for an older entry
+      allocQty: allocFor(varieties[0]) != null ? allocFor(varieties[0]) : (existing.unit === unit || existing.allocQty == null ? existing.allocQty : (unit === 'Kg' ? existing.allocQty * 100 : existing.allocQty / 100))
     });
     App._smToast('Entry updated successfully!');
   } else {
@@ -807,7 +1092,7 @@ App.smFCSave = function (mode) {
     varieties.forEach(function (variety) {
       list.unshift({
         id: App._smNextId(list, 'FCS-'), memberId: memberId, memberName: memberName, seedType: seedType, finYear: finYear, season: season,
-        crop: crop, variety: variety, allocDate: allocDate, procDate: procDate, unit: unit, allocQty: allocQty, produceQty: produceQty,
+        crop: crop, variety: variety, allocDate: allocDate, procDate: procDate, unit: unit, allocQty: allocFor(variety), produceQty: produceQty,
         activeStatus: 'Active', createdBy: by, createdAt: now, updatedAt: now
       });
     });

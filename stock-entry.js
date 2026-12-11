@@ -82,11 +82,11 @@ if (!App.state.stockEntries) {
       documents: [], remarks: '', status: 'Submitted', entryDate: '2026-06-15'
     },
     {
-      id: 'SE-2026-008', seedType: 'Hybrid Seed', season: 'Kharif', crop: 'Maize', variety: 'DKC-9144', seedClass: 'Hybrid Seed', sourceType: 'Production', availableQty: 0, addQty: 500, unit: 'Quintal',
+      id: 'SE-2026-008', seedType: 'Hybrid Seed', season: 'Kharif', crop: 'Maize', variety: 'DKC-9144', seedClass: 'Hybrid Seed', sourceType: 'University', availableQty: 0, addQty: 500, unit: 'Quintal',
       finYear: '2026-2027', prodYear: '2026', prodDate: '2026-06-05', receiptDate: '2026-06-12', storage: 'Cold Storage A', warehouse: 'Central Warehouse, Bhopal',
       rack: 'R-18', quality: 'Approved', certStatus: 'Certified', germination: 92, purity: 99, moisture: 10,
       lab: 'State Seed Testing Lab, Bhopal', reportNo: 'TR-2026-008', reportDate: '2026-06-09', lot: 'HS-M-001',
-      specific: { parentDetails: 'DMRH-202 x R-301', hybridType: 'Single Cross', agency: 'Beej Sangh', lot: 'HS-M-001' },
+      specific: { parentalType: 'Male, Female', maleParent: 'DMRH-202', femaleParent: 'R-301', maleQty: 200, femaleQty: 300, lot: 'HS-M-001' },
       documents: [], remarks: '', status: 'Submitted', entryDate: '2026-06-12'
     }
   ];
@@ -103,6 +103,23 @@ App._seSeedClasses = function (seedType) {
   return map[seedType] || [];
 };
 App._seSeedTypes = ['Breeder Seed', 'Foundation Seed', 'Certified Seed', 'Hybrid Seed'];
+// Hybrid Seed stock uses the fields of the Hybrid Seed allocation form.
+App._seHybridSources = ['University', 'Research Institute'];
+App._seIsHybrid = function (f) { return !!f && f.seedType === 'Hybrid Seed'; };
+App._seHybridTypes = function (f) {
+  var sp = (f && f.specific) || {};
+  return String(sp.parentalType || '').split(',').map(function (x) { return x.trim(); }).filter(function (x) { return x === 'Male' || x === 'Female'; });
+};
+// Parental Seed Variety multi-select changed: show only the ticked parent box(es).
+App.seSetParentTypes = function (arr) {
+  var f = App.state.stockEntry.form; if (!f) return;
+  f.specific = f.specific || {};
+  f.specific.parentalType = arr.join(', ');
+  [['Male', 'se-male-wrap'], ['Female', 'se-female-wrap'], ['Male', 'se-maleqty-wrap'], ['Female', 'se-femaleqty-wrap']].forEach(function (x) {
+    var w = document.getElementById(x[1]); if (w) w.style.display = arr.indexOf(x[0]) > -1 ? '' : 'none';
+  });
+  var nq = document.getElementById('se-noqty-wrap'); if (nq) nq.style.display = arr.length ? 'none' : '';
+};
 App._seSourceTypes = ['Production', 'Procurement', 'Return', 'Opening Stock', 'Transfer', 'Other'];
 App._seUnits = ['Kg', 'Quintal'];
 App._seWarehouses = ['Central Warehouse, Bhopal', 'Divisional Store, Jabalpur', 'Regional Depot, Indore', 'District Store, Chhindwara'];
@@ -125,6 +142,7 @@ App._seExistingStock = function (f, variety) {
 // Varieties chosen on the form: the multi-select list in add mode, the single record variety in edit mode.
 App._seFormVarieties = function (f) {
   if (!f) return [];
+  if (App._seIsHybrid(f)) return f.variety ? [String(f.variety).trim()] : [];
   if (SE().editId) return f.variety ? [f.variety] : [];
   return (f.varieties || []).slice();
 };
@@ -236,7 +254,8 @@ App.seSet = function (key, val) {
   var f = SE().form; if (!f) return;
   f[key] = val;
   // Reset dependent children when a parent changes
-  if (key === 'seedType') { f.seedClass = ''; f.specific = {}; }
+  if (key === 'seedType') { f.seedClass = ''; f.specific = {}; f.sourceType = ''; f.variety = ''; f.varieties = []; f.subVariety = ''; App.msReset('se-variety'); App.msReset('se-ptype'); }
+  if (key === 'season' && f.seedType === 'Hybrid Seed') { App.render(); return; }
   if (key === 'season') { f.crop = ''; f.variety = ''; f.varieties = []; f.subVariety = ''; App.msReset('se-variety'); }
   if (key === 'crop') { f.variety = ''; f.varieties = []; f.subVariety = ''; App.msReset('se-variety'); }
   if (key === 'variety') { f.subVariety = ''; }
@@ -291,6 +310,8 @@ App.seRenderForm = function () {
   var mode = st.editId ? 'Edit' : 'New';
 
   var isEdit = !!SE().editId;
+  // Procurement Year is auto-filled with the current year (an edited entry keeps its saved year).
+  if (!f.finYear) f.finYear = App._lineFinYear ? App._lineFinYear() : '';
   var crops = App._seCrops(f.season);
   var varieties = App._seVarieties(f.crop, f.season);
   var varietyNames = varieties.map(function (v) { return v.name; });
@@ -352,6 +373,29 @@ App.seRenderForm = function () {
     }).join('') + '</tbody></table></div>'
     : '<div style="color:#9E9E9E;font-size:0.82rem;padding:8px 0;">No documents uploaded yet.</div>';
 
+  var isHybrid = App._seIsHybrid(f);
+  var req = ' <span style="color:#F44336">*</span>';
+  var hybridHtml = '';
+  if (isHybrid) {
+    var hTypes = App._seHybridTypes(f);
+    if (!App.state._ms['se-ptype']) App.msSetValues('se-ptype', hTypes);
+    hTypes = App.msValues('se-ptype');
+    var esc = function (v) { return String(v == null ? '' : v).replace(/"/g, '&quot;'); };
+    var parentBox = function (label, key, wrap, show) {
+      return '<div class="form-group" id="' + wrap + '"' + (show ? '' : ' style="display:none;"') + '><label>' + label + req + '</label>'
+        + '<input class="form-control" value="' + esc(sp[key]) + '" placeholder="Enter ' + label.toLowerCase() + '" oninput="App.seLiveSpecific(\'' + key + '\',this.value)">'
+        + '<div class="se-err" id="err-' + key + '"></div></div>';
+    };
+    hybridHtml = '<div class="form-group"><label>Hybrid Seed Variety' + req + '</label>'
+      + '<input class="form-control" value="' + esc(f.variety) + '" placeholder="Enter hybrid seed variety" oninput="App.seLive(\'variety\',this.value)"><div class="se-err" id="err-variety"></div></div>'
+      + '<div class="form-group"><label>Parental Seed Variety' + req + '</label>'
+      + App.msRender('se-ptype', ['Male', 'Female'], false, '', App.seSetParentTypes, 'Parent')
+      + '<div class="se-err" id="err-ptype"></div></div>'
+      + parentBox('Male Parent Variety', 'maleParent', 'se-male-wrap', hTypes.indexOf('Male') > -1)
+      + parentBox('Female Parent Variety', 'femaleParent', 'se-female-wrap', hTypes.indexOf('Female') > -1)
+      + '<div class="form-group"><label>Source Type' + req + '</label><select class="form-control" onchange="App.seLive(\'sourceType\',this.value)">' + seOpt(App._seHybridSources, f.sourceType, 'Select...') + '</select><div class="se-err" id="err-hSource"></div></div>';
+  }
+
   return breadcrumb
     + '<div class="page-header" style="display:flex;justify-content:space-between;align-items:center;">'
     + '<div><h1>Stock Entry</h1><p>' + mode + ' stock entry for all seed types</p></div>'
@@ -363,19 +407,29 @@ App.seRenderForm = function () {
     + '<div class="card" style="margin-bottom:16px;"><div class="card-header"><h3>1. Seed Information</h3></div><div class="card-body"><div class="form-grid">'
     + '<div class="form-group"><label>Seed Type <span style="color:#F44336">*</span></label><select class="form-control" onchange="App.seSet(\'seedType\',this.value)">' + seOpt(App._seSeedTypes, f.seedType, 'Select Seed Type') + '</select><div class="se-err" id="err-seedType"></div></div>'
     + '<div class="form-group"><label>Season <span style="color:#F44336">*</span></label><select class="form-control" onchange="App.seSet(\'season\',this.value)">' + seOpt(App._seSeasons(), f.season, 'Select Season') + '</select><div class="se-err" id="err-season"></div></div>'
-    + '<div class="form-group"><label>Crop <span style="color:#F44336">*</span></label><select class="form-control" onchange="App.seSet(\'crop\',this.value)"' + (f.season ? '' : ' disabled') + '>' + seOpt(crops, f.crop, f.season ? 'Select Crop' : 'Select Season first') + '</select><div class="se-err" id="err-crop"></div></div>'
-    + '<div class="form-group"><label>Variety <span style="color:#F44336">*</span></label>' + varietyFieldHtml + '<div class="se-err" id="err-variety"></div>' + varietyNote + '</div>'
-    + '<div class="form-group"><label>Sub-Variety</label><select class="form-control" id="se-subvar" onchange="App.seSet(\'subVariety\',this.value)"' + (f.variety ? '' : ' disabled') + '>' + seOpt(subs, f.subVariety, f.variety ? 'Select Sub-Variety (optional)' : (App._seFormVarieties(f).length > 1 ? 'N/A (multiple varieties)' : (isEdit || f.crop ? 'Select Variety first' : 'Select Crop first'))) + '</select></div>'
+    + (isHybrid
+      ? '<div class="form-group"><label>Crop <span style="color:#F44336">*</span></label><input class="form-control" value="' + String(f.crop || '').replace(/"/g, '&quot;') + '" placeholder="Enter crop name" oninput="App.seLive(\'crop\',this.value)"><div class="se-err" id="err-crop"></div></div>'
+      : '<div class="form-group"><label>Crop <span style="color:#F44336">*</span></label><select class="form-control" onchange="App.seSet(\'crop\',this.value)"' + (f.season ? '' : ' disabled') + '>' + seOpt(crops, f.crop, f.season ? 'Select Crop' : 'Select Season first') + '</select><div class="se-err" id="err-crop"></div></div>')
+    + (isHybrid ? hybridHtml : '<div class="form-group"><label>Variety <span style="color:#F44336">*</span></label>' + varietyFieldHtml + '<div class="se-err" id="err-variety"></div>' + varietyNote + '</div>'
+      + '<div class="form-group"><label>Sub-Variety</label><select class="form-control" id="se-subvar" onchange="App.seSet(\'subVariety\',this.value)"' + (f.variety ? '' : ' disabled') + '>' + seOpt(subs, f.subVariety, f.variety ? 'Select Sub-Variety (optional)' : (App._seFormVarieties(f).length > 1 ? 'N/A (multiple varieties)' : (isEdit || f.crop ? 'Select Variety first' : 'Select Crop first'))) + '</select></div>')
     + '</div></div></div>'
 
     // Section 2: Stock Details
     + '<div class="card" style="margin-bottom:16px;"><div class="card-header"><h3>2. Stock Details</h3></div><div class="card-body"><div class="form-grid">'
-    + '<div class="form-group"><label>Lot Number <span style="color:#F44336">*</span></label><input class="form-control" value="' + (f.lot || '') + '" placeholder="e.g. BS-P-002" oninput="App.seLive(\'lot\',this.value)"><div class="se-err" id="err-lot"></div></div>'
-    + '<div class="form-group"><label>Available / Existing Stock</label><input class="form-control" id="se-existing" value="' + App._seExistingLabel(f) + '" readonly style="background:#f5f5f5;"></div>'
-    + '<div class="form-group"><label>Quantity to be Added <span style="color:#F44336">*</span></label><input type="number" class="form-control" value="' + (f.addQty || '') + '" placeholder="Enter quantity" oninput="App.seLive(\'addQty\',this.value)"><div class="se-err" id="err-addQty"></div></div>'
-    + '<div class="form-group"><label>Total Stock</label><input class="form-control" id="se-total" value="' + App._seTotalLabel(f) + '" readonly style="background:#f5f5f5;font-weight:600;"></div>'
+    + '<div class="form-group"><label>Lot Number <span style="color:#F44336">*</span></label><input class="form-control" value="' + (f.lot || '') + '" placeholder="' + (isHybrid ? 'e.g. HS-M-002' : 'e.g. BS-P-002') + '" oninput="App.seLive(\'lot\',this.value)"><div class="se-err" id="err-lot"></div></div>'
+    + (isHybrid
+      ? (function () {
+        var t = App.msValues('se-ptype');
+        var q = function (label, key, wrap, show) {
+          return '<div class="form-group" id="' + wrap + '"' + (show ? '' : ' style="display:none;"') + '><label>' + label + ' <span style="color:#F44336">*</span></label>'
+            + '<input type="number" class="form-control" value="' + (sp[key] == null ? '' : sp[key]) + '" placeholder="Enter quantity" oninput="App.seLiveSpecific(\'' + key + '\',this.value)"><div class="se-err" id="err-' + key + '"></div></div>';
+        };
+        return q('Male Total Stock', 'maleQty', 'se-maleqty-wrap', t.indexOf('Male') > -1) + q('Female Total Stock', 'femaleQty', 'se-femaleqty-wrap', t.indexOf('Female') > -1)
+          + ('<div class="form-group" id="se-noqty-wrap"' + (t.length ? ' style="display:none;"' : '') + '><label>Male / Female Total Stock</label><input class="form-control" value="Select Parental Seed Variety first" readonly style="background:#f5f5f5;color:#9E9E9E;"></div>');
+      }())
+      : '<div class="form-group"><label>Total Stock (Lot Quantity) <span style="color:#F44336">*</span></label><input type="number" class="form-control" value="' + (f.addQty || '') + '" placeholder="Enter total quantity of this lot" oninput="App.seLive(\'addQty\',this.value)"><div class="se-err" id="err-addQty"></div></div>')
     + '<div class="form-group"><label>Unit <span style="color:#F44336">*</span></label><select class="form-control" onchange="App.seLive(\'unit\',this.value)">' + seOpt(App._seUnits, f.unit, 'Select Unit') + '</select><div class="se-err" id="err-unit"></div></div>'
-    + '<div class="form-group"><label>Procurement Year <span style="color:#F44336">*</span></label><select class="form-control" onchange="App.seLive(\'finYear\',this.value)">' + seOpt(App._seFinYears(), f.finYear, 'Select Procurement Year') + '</select><div class="se-err" id="err-finYear"></div></div>'
+    + '<div class="form-group"><label>Procurement Year</label><input class="form-control" value="' + f.finYear + '" readonly style="background:#f5f5f5;color:#2E7D32;font-weight:600;"><div class="se-err" id="err-finYear"></div></div>'
     + '<div class="form-group"><label>Production Date</label><input type="date" class="form-control" value="' + (f.prodDate || '') + '" oninput="App.seLive(\'prodDate\',this.value)"><div class="se-err" id="err-prodDate"></div></div>'
     + '</div></div></div>'
 
@@ -445,13 +499,31 @@ App._seValidate = function (draft) {
   }
   // Full validation
   if (!f.season) errs.season = 'Season is required.';
-  if (!f.crop) errs.crop = 'Crop is required.';
-  if (!App._seFormVarieties(f).length) errs.variety = 'Variety is required.';
+  if (!String(f.crop || '').trim()) errs.crop = 'Crop is required.';
+  if (!App._seFormVarieties(f).length) errs.variety = App._seIsHybrid(f) ? 'Hybrid seed variety is required.' : 'Variety is required.';
+  if (App._seIsHybrid(f)) {
+    var sp = f.specific || {}, types = App.msValues('se-ptype');
+    sp.parentalType = types.join(', ');
+    var male = types.indexOf('Male') > -1 ? String(sp.maleParent || '').trim() : '';
+    var female = types.indexOf('Female') > -1 ? String(sp.femaleParent || '').trim() : '';
+    if (!types.length) errs.ptype = 'Select Male, Female or both.';
+    if (types.indexOf('Male') > -1 && !male) errs.maleParent = 'Male parent variety is required.';
+    if (types.indexOf('Female') > -1 && !female) errs.femaleParent = 'Female parent variety is required.';
+    else if (male && female && male.toLowerCase() === female.toLowerCase()) errs.femaleParent = 'Female parent must be different from the male parent.';
+    if (!f.sourceType) errs.hSource = 'Source type is required.';
+  }
   if (!f.lot) errs.lot = 'Lot Number is required.';
+  if (App._seIsHybrid(f)) {
+    var hq = f.specific || {}, hts = App.msValues('se-ptype');
+    var mq = hts.indexOf('Male') > -1 ? Number(hq.maleQty) : 0, fq = hts.indexOf('Female') > -1 ? Number(hq.femaleQty) : 0;
+    if (hts.indexOf('Male') > -1 && !(mq > 0)) errs.maleQty = 'Male total stock must be greater than 0.';
+    if (hts.indexOf('Female') > -1 && !(fq > 0)) errs.femaleQty = 'Female total stock must be greater than 0.';
+    f.addQty = hts.length ? String(Math.round(((mq || 0) + (fq || 0)) * 1000) / 1000) : '';
+  }
   var qty = Number(f.addQty);
-  if (!f.addQty || isNaN(qty) || qty <= 0) errs.addQty = 'Quantity must be a number greater than 0.';
+  if (!App._seIsHybrid(f) && (!f.addQty || isNaN(qty) || qty <= 0)) errs.addQty = 'Total stock of the lot must be greater than 0.';
   if (!f.unit) errs.unit = 'Unit is required.';
-  if (!f.finYear) errs.finYear = 'Procurement Year is required.';
+  if (!f.finYear) f.finYear = App._lineFinYear ? App._lineFinYear() : '';
   // Dates
   var today = new Date().toISOString().split('T')[0];
   if (f.prodDate && f.prodDate > today) errs.prodDate = 'Production Date cannot be in the future.';
@@ -516,6 +588,18 @@ App.seCancelConfirm = function () { SE().confirmOpen = false; App.render(); };
 
 App._sePersist = function (status) {
   var f = SE().form;
+  if (App._seIsHybrid(f)) {
+    f.crop = String(f.crop || '').trim();
+    var hs = f.specific = f.specific || {}, ht = App.msValues('se-ptype');
+    hs.parentalType = ht.join(', ');
+    if (ht.indexOf('Male') < 0) hs.maleParent = '';
+    if (ht.indexOf('Female') < 0) hs.femaleParent = '';
+    hs.maleQty = ht.indexOf('Male') > -1 ? Number(hs.maleQty) || 0 : '';
+    hs.femaleQty = ht.indexOf('Female') > -1 ? Number(hs.femaleQty) || 0 : '';
+    f.addQty = Math.round(((Number(hs.maleQty) || 0) + (Number(hs.femaleQty) || 0)) * 1000) / 1000;
+    f.variety = String(f.variety || '').trim();
+    f.subVariety = '';
+  }
   var today = new Date().toISOString().split('T')[0];
   if (SE().editId) {
     var r = SEList().find(function (e) { return e.id === SE().editId; });
@@ -537,7 +621,7 @@ App._sePersist = function (status) {
   var created = vs.map(function (variety) {
     var rec = {
       id: App._seNextId(), seedType: f.seedType, season: f.season, crop: f.crop, variety: variety, subVariety: vs.length === 1 ? f.subVariety : '',
-      seedClass: f.seedClass, sourceType: f.sourceType, availableQty: App._seExistingStock(f, variety), addQty: Number(f.addQty) || 0,
+      seedClass: f.seedClass, sourceType: f.sourceType, availableQty: 0, addQty: Number(f.addQty) || 0,
       unit: f.unit, lot: f.lot, finYear: f.finYear, prodYear: f.prodYear, prodDate: f.prodDate, receiptDate: f.receiptDate,
       warehouse: f.warehouse, storage: f.storage, rack: f.rack, quality: f.quality, certStatus: f.certStatus,
       germination: f.germination, purity: f.purity, moisture: f.moisture, lab: f.lab, reportNo: f.reportNo, reportDate: f.reportDate,
@@ -576,7 +660,7 @@ App.seRenderConfirmModal = function () {
     + '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:#757575;">Crop</span><b>' + (f.crop || '—') + '</b></div>'
     + '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:#757575;">Variety</span><b>' + (App._seFormVarieties(f).join(', ') || '—') + '</b></div>'
     + '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:#757575;">Lot Number</span><b>' + (f.lot || '—') + '</b></div>'
-    + '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:#757575;">Quantity</span><b>' + (f.addQty || '—') + ' ' + (f.unit || '') + '</b></div>'
+    + '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:#757575;">Total Stock (Lot)</span><b>' + (f.addQty || '—') + ' ' + (f.unit || '') + '</b></div>'
     + '</div></div>'
     + '<div style="padding:0 22px 22px;display:flex;justify-content:flex-end;gap:10px;">'
     + '<button class="btn btn-gray" onclick="App.seCancelConfirm()">Cancel</button>'
@@ -603,10 +687,15 @@ App.seRenderView = function () {
       + '<div style="font-weight:700;color:#1B5E20;">Stock entry successfully submitted.</div></div></div>' : '')
     + '<div class="card" style="margin-bottom:16px;"><div class="card-header"><h3>1. Seed Information</h3></div><div class="card-body">'
     + row('Seed Type', rec.seedType) + row('Season', rec.season) + row('Crop', rec.crop)
-    + row('Variety', rec.variety) + row('Sub-Variety', rec.subVariety) + '</div></div>'
+    + (rec.seedType === 'Hybrid Seed'
+      ? row('Hybrid Seed Variety', rec.variety) + row('Parental Seed Variety', (rec.specific || {}).parentalType) + row('Male Parent Variety', (rec.specific || {}).maleParent)
+      + row('Female Parent Variety', (rec.specific || {}).femaleParent) + row('Source Type', rec.sourceType)
+      : row('Variety', rec.variety) + row('Sub-Variety', rec.subVariety)) + '</div></div>'
     + '<div class="card" style="margin-bottom:16px;"><div class="card-header"><h3>2. Stock Details</h3></div><div class="card-body">'
-    + row('Lot Number', rec.lot) + row('Available / Existing Stock', num(rec.availableQty)) + row('Quantity to be Added', num(rec.addQty))
-    + row('Total Stock', String(avail + add)) + row('Unit', rec.unit) + row('Procurement Year', rec.finYear) + row('Production Date', rec.prodDate)
+    + row('Lot Number', rec.lot)
+    + (rec.seedType === 'Hybrid Seed'
+      ? row('Male Total Stock', num((rec.specific || {}).maleQty)) + row('Female Total Stock', num((rec.specific || {}).femaleQty)) + row('Total Stock (Male + Female)', String(avail + add))
+      : row('Total Stock (Lot Quantity)', String(avail + add))) + row('Unit', rec.unit) + row('Procurement Year', rec.finYear) + row('Production Date', rec.prodDate)
     + '</div></div>'
     + '<div class="card" style="margin-bottom:16px;"><div class="card-header"><h3>3. Remarks</h3></div><div class="card-body">'
     + row('Remarks', rec.remarks) + '</div></div>'

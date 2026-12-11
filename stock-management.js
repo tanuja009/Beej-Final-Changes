@@ -32,7 +32,12 @@ if (!App.state.sm) {
       { id: 'VAR-004', name: 'HD-2967', code: 'HD2967', crop: 'Wheat', season: 'Rabi', desc: 'Bread wheat', status: 'Active', created: '2026-01-16' },
       { id: 'VAR-005', name: 'JS-335', code: 'JS335', crop: 'Soybean', season: 'Kharif', desc: 'Standard soybean', status: 'Active', created: '2026-01-18' },
       { id: 'VAR-006', name: 'JG-315', code: 'JG315', crop: 'Gram', season: 'Rabi', desc: 'Desi gram', status: 'Active', created: '2026-01-20' },
-      { id: 'VAR-007', name: 'Pusa Bold', code: 'PBOLD', crop: 'Mustard', season: 'Rabi', desc: 'Popular mustard', status: 'Active', created: '2026-01-22' }
+      { id: 'VAR-007', name: 'Pusa Bold', code: 'PBOLD', crop: 'Mustard', season: 'Rabi', desc: 'Popular mustard', status: 'Active', created: '2026-01-22' },
+      { id: 'VAR-008', name: 'DMRH-202', code: 'DMRH202', crop: 'Maize', season: 'Kharif', desc: 'Maize parent line', status: 'Active', created: '2026-01-24' },
+      { id: 'VAR-009', name: 'R-301', code: 'R301', crop: 'Maize', season: 'Kharif', desc: 'Maize parent line', status: 'Active', created: '2026-01-25' },
+      { id: 'VAR-010', name: 'PAC-A1', code: 'PACA1', crop: 'Maize', season: 'Kharif', desc: 'Maize parent line', status: 'Active', created: '2026-01-26' },
+      { id: 'VAR-011', name: 'PAC-B1', code: 'PACB1', crop: 'Maize', season: 'Kharif', desc: 'Maize parent line', status: 'Active', created: '2026-01-27' },
+      { id: 'VAR-012', name: 'NK-M2', code: 'NKM2', crop: 'Maize', season: 'Kharif', desc: 'Maize parent line', status: 'Active', created: '2026-01-28' }
     ],
     subVarieties: [
       { id: 'SUB-001', name: 'IR-64 Premium', code: 'IR64-PR', variety: 'IR-64', crop: 'Paddy', season: 'Kharif', desc: 'Premium grade', status: 'Active', created: '2026-02-01' },

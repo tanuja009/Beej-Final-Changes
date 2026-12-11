@@ -198,7 +198,7 @@
       + '<div class="search-bar">'
       + '<div class="search-field"><label>Search</label><input class="form-control" placeholder="Application ID, Crop…" value="' + (f.search || '') + '" onchange="' + setF('search') + '"/></div>'
       + (isAdmin ? '<div class="search-field"><label>Society</label><select class="form-control" onchange="' + setF('society') + '">' + opt('', f.society, 'All Societies') + societies + '</select></div>' : '')
-      + '<div class="search-field"><label>Payment Type</label><select class="form-control" onchange="' + setF('type') + '">' + opt('', f.type, 'All Types') + ['Advance (25%)', 'Balance (75%)', 'Refund'].map(function (t) { return opt(t, f.type); }).join('') + '</select></div>'
+      + '<div class="search-field"><label>Payment Type</label><select class="form-control" onchange="' + setF('type') + '">' + opt('', f.type, 'All Types') + ['Advance (25%)', 'Balance (75%)', 'Hybrid Seed (Full)', 'Refund'].map(function (t) { return opt(t, f.type); }).join('') + '</select></div>'
       + '<div class="search-field"><label>Payment Mode</label><select class="form-control" onchange="' + setF('mode') + '">' + opt('', f.mode, 'All Modes') + MODE_LIST.map(function (m) { return opt(m, f.mode); }).join('') + '</select></div>'
       + '<div class="search-field"><label>&nbsp;</label><button class="btn btn-gray btn-sm" onclick="App.state.payFilter={society:\'\',type:\'\',mode:\'\',search:\'\'};App.render()"><span class="material-icons">clear</span> Reset</button></div>'
       + '</div>'

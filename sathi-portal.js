@@ -75,6 +75,7 @@
         + '<div class="stat-info"><div class="value">' + val + '</div><div class="label">' + label + '</div></div></div>';
     };
     var head = ['Lot No.', 'SATHI Tag / Certificate No.', 'Seed Class', 'Proc. Year', 'Season', 'Crop', 'Variety', 'Seed Producer (Member)', 'Quantity (Qt)', 'Bags', 'Germination %', 'Purity %', 'Test Date', 'Certification Date', 'Valid Till', 'SATHI Status'];
+    var listHead = ['Lot No.', 'Seed Class', 'Season', 'Crop', 'Variety', 'Seed Producer (Member)', 'Quantity (Qt)', 'SATHI Status', 'Actions'];
     var totalQty = list.reduce(function (t, r) { return t + (Number(r.qty) || 0); }, 0);
     App._reportData = App._reportData || {};
     App._reportData['soc-fc-sathi'] = {
@@ -87,13 +88,12 @@
       foot: [['Total', '', '', '', '', '', '', '', totalQty, list.reduce(function (t, r) { return t + (r.bags || 0); }, 0), '', '', '', '', '', '']]
     };
     var rows = list.map(function (r) {
-      return '<tr><td style="font-weight:600;white-space:nowrap;">' + esc(r.lotNo) + '</td><td style="font-size:.78rem;">' + esc(r.tagNo) + '</td>'
+      return '<tr><td style="font-weight:600;white-space:nowrap;">' + esc(r.lotNo) + '</td>'
         + '<td><span class="badge ' + (r.seedClass === 'Foundation' ? 'badge-info' : 'badge-success') + '">' + r.seedClass + '</span></td>'
-        + '<td>' + esc(r.procYear) + '</td><td>' + esc(r.season) + '</td><td>' + esc(r.crop) + '</td><td>' + esc(r.variety) + '</td>'
+        + '<td>' + esc(r.season) + '</td><td>' + esc(r.crop) + '</td><td>' + esc(r.variety) + '</td>'
         + '<td>' + esc(r.producer) + '<div style="font-size:.72rem;color:#9E9E9E;">' + esc(r.memberId) + '</div></td>'
-        + '<td style="font-weight:600;color:#2E7D32;">' + r.qty + '</td><td>' + r.bags + '</td>'
-        + '<td>' + (r.germination ? r.germination + '%' : '—') + '</td><td>' + (r.purity ? r.purity + '%' : '—') + '</td>'
-        + '<td>' + (r.testDate || '—') + '</td><td>' + (r.certDate || '—') + '</td><td>' + (r.validTill || '—') + '</td><td>' + statusBadge(r.status) + '</td></tr>';
+        + '<td style="font-weight:600;color:#2E7D32;">' + r.qty + '</td><td>' + statusBadge(r.status) + '</td>'
+        + '<td><button class="btn btn-info btn-sm" title="View" onclick="App.sathiView(\'' + esc(r.lotNo) + '\')"><span class="material-icons" style="font-size:14px;">visibility</span></button></td></tr>';
     }).join('');
     return '<div style="margin-bottom:16px;"><button class="btn btn-gray btn-sm" onclick="App.navigate(\'soc-fc-list\')"><span class="material-icons" style="font-size:16px;">arrow_back</span> Back to Foundation &amp; Certified Seed</button></div>'
       + '<div class="page-header" style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px;">'
@@ -117,12 +117,37 @@
       + '<div class="search-field"><label>&nbsp;</label><button class="btn btn-gray btn-sm" onclick="App.state.sathiFilter={search:\'\',seedClass:\'\',season:\'\',status:\'\'};App.render()"><span class="material-icons">clear</span> Reset</button></div></div>'
       + '<div class="card"><div class="card-header"><h3>Seed Lots on SATHI <span style="color:#757575;font-weight:400;font-size:.85rem;">(' + list.length + ' lots)</span></h3></div>'
       + '<div class="card-body" style="padding:0;"><div class="table-wrap"><table>'
-      + '<thead><tr>' + head.map(function (h) { return '<th>' + h + '</th>'; }).join('') + '</tr></thead><tbody>'
-      + (rows || '<tr><td colspan="' + head.length + '" style="text-align:center;padding:30px;color:#9E9E9E;">No SATHI records found.</td></tr>')
-      + (rows ? '<tr style="background:#F1F8E9;font-weight:700;"><td colspan="8">Total</td><td>' + totalQty + '</td><td>' + list.reduce(function (t, r) { return t + (r.bags || 0); }, 0) + '</td><td colspan="6"></td></tr>' : '')
+      + '<thead><tr>' + listHead.map(function (h) { return '<th>' + h + '</th>'; }).join('') + '</tr></thead><tbody>'
+      + (rows || '<tr><td colspan="' + listHead.length + '" style="text-align:center;padding:30px;color:#9E9E9E;">No SATHI records found.</td></tr>')
+      + (rows ? '<tr style="background:#F1F8E9;font-weight:700;"><td colspan="6">Total</td><td>' + totalQty + ' Qt</td><td colspan="2"></td></tr>' : '')
       + '</tbody></table></div></div></div>'
+      + App.sathiViewHtml()
       + '<div style="font-size:.78rem;color:#757575;margin-top:10px;">Data is fetched from the SATHI portal (Seed Authentication, Traceability &amp; Holistic Inventory). Click "Sync from SATHI" to fetch the latest lots, then download the report as Excel or PDF.</div>';
   };
+
+  // ── View popup: all SATHI fields of one lot ──
+  App.state.sathiViewLot = null;
+  App.sathiView = function (lot) { App.state.sathiViewLot = lot; App.render(); };
+  App.sathiViewClose = function () { App.state.sathiViewLot = null; App.render(); };
+  App.sathiViewHtml = function () {
+    var r = App.state.sathi.lots.filter(function (x) { return x.lotNo === App.state.sathiViewLot; })[0];
+    if (!r) return '';
+    var row = function (l, v) { return '<div class="invoice-row"><span class="label">' + l + '</span><span class="value">' + (v === '' || v == null || v === 0 ? '—' : v) + '</span></div>'; };
+    return '<div class="modal-overlay" style="position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px;" onclick="if(event.target===this)App.sathiViewClose()">'
+      + '<div style="background:#fff;border-radius:12px;max-width:560px;width:100%;max-height:calc(100vh - 32px);display:flex;flex-direction:column;overflow:hidden;box-shadow:0 12px 40px rgba(0,0,0,0.3);">'
+      + '<div style="background:linear-gradient(135deg,#1B5E20,#4CAF50);padding:14px 20px;display:flex;justify-content:space-between;align-items:center;">'
+      + '<h3 style="margin:0;color:#fff;font-size:1rem;">SATHI Lot Details</h3><button onclick="App.sathiViewClose()" style="background:none;border:none;color:#fff;font-size:1.2rem;cursor:pointer;">&times;</button></div>'
+      + '<div style="padding:14px 20px;overflow-y:auto;">'
+      + row('Lot No.', '<b>' + esc(r.lotNo) + '</b>') + row('SATHI Tag / Certificate No.', esc(r.tagNo)) + row('Seed Class', esc(r.seedClass))
+      + row('Procurement Year', esc(r.procYear)) + row('Season', esc(r.season)) + row('Crop', esc(r.crop)) + row('Variety', esc(r.variety))
+      + row('Seed Producer (Member)', esc(r.producer) + ' (' + esc(r.memberId) + ')') + row('Quantity', r.qty + ' Qt') + row('Bags', r.bags)
+      + row('Germination', r.germination ? r.germination + '%' : '') + row('Purity', r.purity ? r.purity + '%' : '')
+      + row('Test Date', r.testDate) + row('Certification Date', r.certDate) + row('Valid Till', r.validTill) + row('SATHI Status', statusBadge(r.status))
+      + '</div><div style="padding:10px 20px 16px;display:flex;justify-content:flex-end;border-top:1px solid #eee;"><button class="btn btn-primary" onclick="App.sathiViewClose()">Close</button></div></div></div>';
+  };
+  // Leaving the page closes the popup.
+  var _nav = App.navigate.bind(App);
+  App.navigate = function (p) { App.state.sathiViewLot = null; return _nav(p); };
 
   // Router + header
   var _page = App.renderPage.bind(App);

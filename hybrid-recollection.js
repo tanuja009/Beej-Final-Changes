@@ -74,6 +74,24 @@
     return r2(App.hrcAllocs().filter(function (a) { return a.variety === variety; }).reduce(function (t, a) { return t + (Number(a.allocQty) || 0); }, 0));
   };
   App.hrcAvailable = function (variety, excludeId) { return r2(App.hrcReceived(variety) - App.hrcDistributed(variety, excludeId)); };
+  // Male / female parent seed: received from accepted allocations minus distributed.
+  var pKey = function (type) { return type === 'Male' ? 'maleQty' : 'femaleQty'; };
+  App.hrcReceivedP = function (variety, type) {
+    return r2(App.hrcAllocs().filter(function (a) { return a.variety === variety; }).reduce(function (t, a) { return t + (Number(a[pKey(type)]) || 0); }, 0));
+  };
+  App.hrcDistributedP = function (variety, type, excludeId) {
+    return r2(App.hrcList().filter(function (d) { return d.variety === variety && d.id !== excludeId; }).reduce(function (t, d) { return t + (Number(d[pKey(type)]) || 0); }, 0));
+  };
+  App.hrcAvailP = function (variety, type, excludeId) { return r2(App.hrcReceivedP(variety, type) - App.hrcDistributedP(variety, type, excludeId)); };
+  // Typed hybrid variety -> the matching variety in society stock (case-insensitive; season / crop when given), or ''.
+  App.hrcMatchVariety = function (name, season, crop) {
+    var n = String(name || '').trim().toLowerCase(), c = String(crop || '').trim().toLowerCase();
+    if (!n) return '';
+    var a = App.hrcAllocs().filter(function (x) {
+      return String(x.variety).toLowerCase() === n && (!season || x.season === season) && (!c || String(x.crop).trim().toLowerCase() === c);
+    })[0];
+    return a ? a.variety : '';
+  };
   // Hybrid varieties in stock for a season + crop.
   App.hrcVarieties = function (season, crop) {
     var out = [];
@@ -87,11 +105,7 @@
     var allocs = App.hrcAllocs(), list = App.hrcList();
     var varieties = [];
     allocs.forEach(function (a) { if (varieties.indexOf(a.variety) < 0) varieties.push(a.variety); });
-    var parentStock = function (type) {
-      return r2(varieties.filter(function (v) {
-        return allocs.some(function (a) { return a.variety === v && typesOf(a).indexOf(type) > -1; });
-      }).reduce(function (t, v) { return t + App.hrcAvailable(v); }, 0));
-    };
+    var parentStock = function (type) { return r2(varieties.reduce(function (t, v) { return t + App.hrcAvailP(v, type); }, 0)); };
     var members = [];
     list.forEach(function (d) { var k = d.memberId || ('other:' + String(d.memberName).toLowerCase() + ':' + d.memberMobile); if (members.indexOf(k) < 0) members.push(k); });
     var received = r2(allocs.reduce(function (t, a) { return t + (Number(a.allocQty) || 0); }, 0));
@@ -101,14 +115,18 @@
 
   // ── Demo distributions ──
   App.state.hybridRecollection = [
-    { id: 'HRC-001', finYear: '2025-2026', season: 'Kharif', crop: 'Maize', variety: 'DHM-117', parentalType: 'Male, Female', maleParent: 'DMRH-202', femaleParent: 'PAC-B1',
+    {
+      id: 'HRC-001', finYear: '2025-2026', season: 'Kharif', crop: 'Maize', variety: 'DHM-117', parentalType: 'Male, Female', maleParent: 'DMRH-202', femaleParent: 'PAC-B1',
       society: MY_SOC.name, societyMobile: '9876543210', memberType: 'Onboarded', memberId: 'MBR-001', memberName: 'Ramesh Kumar', memberMobile: '9876543210',
-      district: 'Chhindwara', block: 'Patan', village: 'Rampur', gp: 'Rampur GP', allocQty: 8, area: 4, sowingArea: 3.8, inspectedArea: 3.5, passedArea: 3.2, expectedQty: 32,
-      distDate: '2025-06-15', createdAt: '2025-06-15' },
-    { id: 'HRC-002', finYear: '2024-2025', season: 'Rabi', crop: 'Maize', variety: 'PAC-751', parentalType: 'Female', maleParent: '', femaleParent: 'PAC-A1',
+      district: 'Chhindwara', block: 'Patan', village: 'Rampur', gp: 'Rampur GP', allocQty: 8, maleQty: 3, femaleQty: 5, area: 4, sowingArea: 3.8, inspectedArea: 3.5, passedArea: 3.2, expectedQty: 32,
+      distDate: '2025-06-15', createdAt: '2025-06-15'
+    },
+    {
+      id: 'HRC-002', finYear: '2024-2025', season: 'Rabi', crop: 'Maize', variety: 'PAC-751', parentalType: 'Female', maleParent: '', femaleParent: 'PAC-A1',
       society: MY_SOC.name, societyMobile: '9876543210', memberType: 'Other', memberId: '', memberName: 'Kailash Yadav', memberMobile: '9876501234',
-      district: 'Chhindwara', block: 'Patan', village: 'Khairi', gp: 'Rau GP', allocQty: 5, area: 2.5, sowingArea: 2.5, inspectedArea: '', passedArea: '', expectedQty: 20,
-      distDate: '2024-11-25', createdAt: '2024-11-25' }
+      district: 'Chhindwara', block: 'Patan', village: 'Khairi', gp: 'Rau GP', allocQty: 5, maleQty: 0, femaleQty: 5, area: 2.5, sowingArea: 2.5, inspectedArea: '', passedArea: '', expectedQty: 20,
+      distDate: '2024-11-25', createdAt: '2024-11-25'
+    }
   ];
   App.state.hrcFilter = { search: '', season: '', crop: '', status: '' };
   App.state.hrcForm = null;
@@ -120,24 +138,28 @@
 
   var blank = function () {
     var s = mySoc();
-    return { finYear: finYear(), season: '', crop: '', variety: '', parentalType: '', maleParent: '', femaleParent: '', society: s.name, societyMobile: s.mobile,
+    return {
+      finYear: finYear(), season: '', crop: '', variety: '', parentalType: '', maleParent: '', femaleParent: '', society: s.name, societyMobile: s.mobile,
       memberId: '', memberName: '', memberMobile: '', district: '', block: '', village: '', gp: '',
-      allocQty: '', area: '', sowingArea: '', inspectedArea: '', passedArea: '', expectedQty: '', distDate: today() };
+      allocQty: '', maleQty: '', femaleQty: '', area: '', sowingArea: '', inspectedArea: '', passedArea: '', expectedQty: '', distDate: today()
+    };
   };
   var F = function () { return App.state.hrcForm; };
 
   // ── Form handlers ──
   App.hrcSet = function (k, v) {           // typed value: no re-render (keeps focus)
     var f = F(); if (!f) return; f[k] = v;
-    if (k === 'allocQty') App.hrcRefreshAvail();
+    if (k === 'maleQty' || k === 'femaleQty') App.hrcRefreshAvail();
   };
   App.hrcPick = function (k, v) {          // dropdown change: update dependants, re-render
     var f = F(); if (!f) return;
     f[k] = v;
     if (k === 'season' || k === 'crop') { f.variety = ''; }
     if (k === 'variety') {
-      // Parental details come from the allocation of this variety (editable).
-      var a = App.hrcAllocs().filter(function (x) { return x.variety === v; })[0];
+      // Typed variety: use the stock spelling when it matches; parental details come from that allocation (editable).
+      var match = App.hrcMatchVariety(v, f.season, f.crop);
+      f.variety = match || v;
+      var a = match ? App.hrcAllocs().filter(function (x) { return x.variety === match; })[0] : null;
       var t = a ? typesOf(a) : [];
       f.parentalType = t.join(', '); f.maleParent = a ? (a.maleParent || '') : ''; f.femaleParent = a ? (a.femaleParent || '') : '';
       App.msSetValues('hrc-ptype', t);
@@ -158,14 +180,25 @@
   App.hrcParentTypes = function (arr) {
     var f = F(); if (!f) return;
     f.parentalType = arr.join(', ');
-    [['Male', 'hrc-male-wrap'], ['Female', 'hrc-female-wrap']].forEach(function (x) {
+    [['Male', 'hrc-male-wrap'], ['Female', 'hrc-female-wrap'], ['Male', 'hrc-mqty-wrap'], ['Female', 'hrc-fqty-wrap']].forEach(function (x) {
       var w = document.getElementById(x[1]); if (w) w.style.display = arr.indexOf(x[0]) > -1 ? '' : 'none';
     });
+    App.hrcRefreshAvail();
+  };
+  var availText = function (f, excludeId) {
+    var v = App.hrcMatchVariety(f.variety, f.season, f.crop);
+    if (!f.variety) return 'Enter Hybrid Variety';
+    if (!v) return '—';
+    return 'Male: ' + App.hrcAvailP(v, 'Male', excludeId) + ' Qt | Female: ' + App.hrcAvailP(v, 'Female', excludeId) + ' Qt';
+  };
+  var totalOf = function (f, types) {
+    return r2((types.indexOf('Male') > -1 ? Number(f.maleQty) || 0 : 0) + (types.indexOf('Female') > -1 ? Number(f.femaleQty) || 0 : 0));
   };
   App.hrcRefreshAvail = function () {
     var f = F(), el = document.getElementById('hrc-avail');
     if (!f || !el) return;
-    el.value = f.variety ? App.hrcAvailable(f.variety, App.state.hrcSelId) + ' Qt' : 'Select Hybrid Variety';
+    el.value = availText(f, App.state.hrcSelId);
+    var t = document.getElementById('hrc-total'); if (t) t.value = totalOf(f, App.msValues('hrc-ptype')) + ' Qt';
   };
 
   // ── Field builders ──
@@ -202,8 +235,6 @@
     var crops = [];
     App.hrcAllocs().forEach(function (a) { if ((!f.season || a.season === f.season) && crops.indexOf(a.crop) < 0) crops.push(a.crop); });
     if (f.crop && crops.indexOf(f.crop) < 0) crops.push(f.crop);
-    var vars = App.hrcVarieties(f.season, f.crop);
-    if (f.variety && vars.indexOf(f.variety) < 0) vars.push(f.variety);
     var types = String(f.parentalType || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean);
     if (!App.state._ms['hrc-ptype']) App.msSetValues('hrc-ptype', types);
     types = App.msValues('hrc-ptype');
@@ -215,7 +246,12 @@
       return '<div class="form-group" id="' + wrap + '"' + (show ? '' : ' style="display:none;"') + '><label>' + label + req + '</label>'
         + '<input class="form-control" value="' + esc(f[key]) + '" placeholder="Enter ' + label.toLowerCase() + '" oninput="App.hrcSet(\'' + key + '\',this.value)">' + err(key) + '</div>';
     };
-    var avail = f.variety ? App.hrcAvailable(f.variety, isEdit ? App.state.hrcSelId : null) + ' Qt' : 'Select Hybrid Variety';
+    var avail = availText(f, isEdit ? App.state.hrcSelId : null);
+    var inStock = !!App.hrcMatchVariety(f.variety, f.season, f.crop);
+    var qtyBox = function (label, key, wrap, show) {
+      return '<div class="form-group" id="' + wrap + '"' + (show ? '' : ' style="display:none;"') + '><label>' + label + req + '</label>'
+        + '<input type="number" class="form-control" value="' + esc(f[key]) + '" placeholder="Quintals" oninput="App.hrcSet(\'' + key + '\',this.value)">' + err(key) + '</div>';
+    };
     var locSel = function (label, key, list, ph, disabled) {
       // Onboarded member: location comes from the member record (read-only).
       return onboarded ? ro(label, f[key] || '—') : sel(label, key, list, ph, true, disabled);
@@ -230,7 +266,8 @@
         ro('Procurement Year', f.finYear)
         + sel('Season', 'season', seasons, 'Select...', true)
         + '<div class="form-group"><label>Crop' + req + '</label><input class="form-control" value="' + esc(f.crop) + '" placeholder="Enter crop name" onchange="App.hrcPick(\'crop\',this.value.trim())">' + err('crop') + '</div>'
-        + sel('Hybrid Seed Variety', 'variety', vars, !f.crop ? 'Enter Crop first' : vars.length ? 'Select...' : 'No hybrid seed of this crop in stock', true, !f.crop)
+        + '<div class="form-group"><label>Hybrid Seed Variety' + req + '</label><input class="form-control" value="' + esc(f.variety) + '" placeholder="Enter hybrid seed variety" onchange="App.hrcPick(\'variety\',this.value.trim())">'
+        + err('variety') + '</div>'
         + '<div class="form-group"><label>Parental Seed Variety' + req + '</label>' + App.msRender('hrc-ptype', ['Male', 'Female'], false, '', App.hrcParentTypes, 'Parent') + err('ptype') + '</div>'
         + parentBox('Male Parent Variety', 'maleParent', 'hrc-male-wrap', types.indexOf('Male') > -1)
         + parentBox('Female Parent Variety', 'femaleParent', 'hrc-female-wrap', types.indexOf('Female') > -1)
@@ -245,7 +282,10 @@
         + locSel('Village', 'village', n.villages, f.block ? 'Select Village' : 'Select Block first', !f.block)
         + locSel('Gram Panchayat', 'gp', n.gps, f.block ? 'Select Gram Panchayat' : 'Select Block first', !f.block))
       + section('square_foot', 'Quantity &amp; Area',
-        inp('Allocated Quantity (Qt)', 'allocQty', 'number', 'e.g. 5', true)
+        qtyBox('Male Allocated Quantity (Qt)', 'maleQty', 'hrc-mqty-wrap', types.indexOf('Male') > -1)
+        + qtyBox('Female Allocated Quantity (Qt)', 'femaleQty', 'hrc-fqty-wrap', types.indexOf('Female') > -1)
+        + ro('Total Allocated Quantity', totalOf(f, types) + ' Qt', 'hrc-total')
+        + err('allocQty')
         + inp('Area (Hectare)', 'area', 'number', 'e.g. 2.5', true)
         + (isDist() ? '' : inp('Sowing Area (Hectare)', 'sowingArea', 'number', 'e.g. 2.5', false)
           + inp('Inspected Area (Hectare)', 'inspectedArea', 'number', 'e.g. 2.4', false)
@@ -266,7 +306,9 @@
     var num = function (k) { return f[k] === '' || f[k] == null ? null : Number(f[k]); };
     if (!f.season) e.season = 'Season is required.';
     if (!f.crop) e.crop = 'Crop is required.';
-    if (!f.variety) e.variety = 'Hybrid seed variety is required.';
+    var matchV = App.hrcMatchVariety(f.variety, f.season, f.crop);
+    if (!String(f.variety || '').trim()) e.variety = 'Hybrid seed variety is required.';
+    else if (matchV) f.variety = matchV;   // use the stock spelling when it matches
     if (!types.length) e.ptype = 'Select Male, Female or both.';
     var male = types.indexOf('Male') > -1 ? String(f.maleParent || '').trim() : '';
     var female = types.indexOf('Female') > -1 ? String(f.femaleParent || '').trim() : '';
@@ -278,10 +320,12 @@
     if (isOther && !String(f.memberName || '').trim()) e.memberName = 'Member name is required.';
     if (isOther && !/^[6-9]\d{9}$/.test(String(f.memberMobile || ''))) e.memberMobile = 'Enter a valid 10-digit mobile number.';
     ['district', 'block', 'village', 'gp'].forEach(function (k) { if (!f[k]) e[k] = ({ district: 'District', block: 'Block', village: 'Village', gp: 'Gram Panchayat' })[k] + ' is required.'; });
-    var qty = num('allocQty'), area = num('area'), sow = num('sowingArea'), ins = num('inspectedArea'), pas = num('passedArea'), exp = num('expectedQty');
-    var avail = f.variety ? App.hrcAvailable(f.variety, isEdit ? App.state.hrcSelId : null) : 0;
-    if (!(qty > 0)) e.allocQty = 'Allocated quantity must be greater than 0.';
-    else if (f.variety && qty > avail) e.allocQty = 'Only ' + avail + ' Qt of ' + f.variety + ' is available.';
+    var hasM = types.indexOf('Male') > -1, hasF = types.indexOf('Female') > -1;
+    var mq = hasM ? num('maleQty') : 0, fq = hasF ? num('femaleQty') : 0;
+    var exclude = isEdit ? App.state.hrcSelId : null;
+    if (hasM && !(mq > 0)) e.maleQty = 'Male allocated quantity must be greater than 0.';
+    if (hasF && !(fq > 0)) e.femaleQty = 'Female allocated quantity must be greater than 0.';
+    var qty = r2((mq || 0) + (fq || 0)), area = num('area'), sow = num('sowingArea'), ins = num('inspectedArea'), pas = num('passedArea'), exp = num('expectedQty');
     if (!(area > 0)) e.area = 'Area must be greater than 0.';
     if (sow != null && (sow < 0 || (area > 0 && sow > area))) e.sowingArea = 'Sowing area cannot be more than the area.';
     if (ins != null && (ins < 0 || (sow != null && ins > sow) || (sow == null && area > 0 && ins > area))) e.inspectedArea = 'Inspected area cannot be more than the sowing area.';
@@ -291,7 +335,7 @@
     if (!f.distDate) e.distDate = 'Distribution date is required.';
     document.querySelectorAll && Array.prototype.forEach.call(document.querySelectorAll('[id^="hrcerr-"]') || [], function (x) { x.style.display = 'none'; });
     var keys = Object.keys(e);
-    ['season', 'crop', 'variety', 'ptype', 'maleParent', 'femaleParent', 'memberId', 'memberName', 'memberMobile', 'district', 'block', 'village', 'gp', 'allocQty', 'area', 'sowingArea', 'inspectedArea', 'passedArea', 'expectedQty', 'distDate'].forEach(function (k) {
+    ['season', 'crop', 'variety', 'ptype', 'maleParent', 'femaleParent', 'memberId', 'memberName', 'memberMobile', 'district', 'block', 'village', 'gp', 'allocQty', 'maleQty', 'femaleQty', 'area', 'sowingArea', 'inspectedArea', 'passedArea', 'expectedQty', 'distDate'].forEach(function (k) {
       var el = document.getElementById('hrcerr-' + k);
       if (el) { el.textContent = e[k] || ''; el.style.display = e[k] ? 'block' : 'none'; }
     });
@@ -303,7 +347,7 @@
       society: f.society, societyMobile: f.societyMobile, memberType: isOther ? 'Other' : 'Onboarded', memberId: isOther ? '' : f.memberId,
       memberName: isOther ? String(f.memberName).trim() : (m ? m.name : f.memberName), memberMobile: isOther ? f.memberMobile : (m ? m.mobile : f.memberMobile),
       district: f.district, block: f.block, village: f.village, gp: f.gp,
-      allocQty: qty, area: area, sowingArea: sow == null ? '' : sow, inspectedArea: ins == null ? '' : ins, passedArea: pas == null ? '' : pas, expectedQty: exp, distDate: f.distDate
+      allocQty: qty, maleQty: mq || 0, femaleQty: fq || 0, area: area, sowingArea: sow == null ? '' : sow, inspectedArea: ins == null ? '' : ins, passedArea: pas == null ? '' : pas, expectedQty: exp, distDate: f.distDate
     };
     if (isEdit) {
       Object.assign(byId(App.state.hrcSelId), rec, { updatedAt: today() });
@@ -336,17 +380,19 @@
       ? ['Proc. Year', 'Season', 'Crop', 'Hybrid Variety', 'Member', 'Village', 'Alloc Qty (Qt)', 'Area (ha)', 'Expected Qty (Qt)', 'Dist. Date']
       : ['Proc. Year', 'Season', 'Crop', 'Hybrid Variety', 'Member', 'Village', 'Alloc Qty (Qt)', 'Area (ha)', 'Passed Area (ha)', 'Expected Qty (Qt)', 'Dist. Date'];
     App._reportData = App._reportData || {};
-    App._reportData[b] = { title: dist ? 'Hybrid Seed Distribution to Member' : 'Hybrid Seed Recollection', subtitle: list.length + ' distributions', head: head,
+    App._reportData[b] = {
+      title: dist ? 'Hybrid Seed Distribution to Member' : 'Hybrid Seed Recollection', subtitle: list.length + ' distributions', head: head,
       rows: list.map(function (d) {
         var r = [d.finYear, d.season, d.crop, d.variety + ' (' + [d.maleParent, d.femaleParent].filter(Boolean).join(' x ') + ')', d.memberName + (d.memberType === 'Other' ? ' (Other)' : ' (' + d.memberId + ')'), d.village, d.allocQty, d.area];
         return r.concat(dist ? [] : [d.passedArea]).concat([d.expectedQty, d.distDate]);
       }),
-      foot: [['Total', '', '', '', '', '', sum('allocQty'), sum('area')].concat(dist ? [] : [sum('passedArea')]).concat([sum('expectedQty'), ''])] };
+      foot: [['Total', '', '', '', '', '', sum('allocQty'), sum('area')].concat(dist ? [] : [sum('passedArea')]).concat([sum('expectedQty'), ''])]
+    };
     var rows = list.map(function (d) {
       return '<tr><td>' + esc(d.finYear) + '</td><td>' + esc(d.season) + '</td><td>' + esc(d.crop) + '</td>'
         + '<td><div style="font-weight:500;">' + esc(d.variety) + '</div><div style="font-size:.72rem;color:#9E9E9E;">' + esc(d.maleParent || '—') + ' x ' + esc(d.femaleParent || '—') + '</div></td>'
         + '<td>' + esc(d.memberName) + '<div style="font-size:.72rem;color:#9E9E9E;">' + (d.memberType === 'Other' ? 'Other (not onboarded)' : esc(d.memberId)) + '</div></td>'
-        + '<td>' + esc(d.village) + '</td><td style="font-weight:600;color:#2E7D32;">' + d.allocQty + ' Qt</td><td>' + areaTxt(d.area) + '</td>' + (dist ? '' : '<td>' + areaTxt(d.passedArea) + '</td>')
+        + '<td>' + esc(d.village) + '</td><td style="font-weight:600;color:#2E7D32;">' + d.allocQty + ' Qt<div style="font-size:.7rem;color:#9E9E9E;font-weight:400;">M ' + (d.maleQty || 0) + ' / F ' + (d.femaleQty || 0) + '</div></td><td>' + areaTxt(d.area) + '</td>' + (dist ? '' : '<td>' + areaTxt(d.passedArea) + '</td>')
         + '<td>' + d.expectedQty + ' Qt</td><td>' + esc(d.distDate) + '</td>'
         + '<td><div class="action-btns"><button class="btn btn-info btn-sm" title="View" onclick="App.state.hrcSelId=\'' + d.id + '\';App.navigate(\'' + base() + '-view\')"><span class="material-icons" style="font-size:14px;">visibility</span></button>'
         + '<button class="btn btn-warning btn-sm" title="Edit" onclick="App.state.hrcSelId=\'' + d.id + '\';App.state.hrcForm=null;App.navigate(\'' + base() + '-edit\')"><span class="material-icons" style="font-size:14px;">edit</span></button></div></td></tr>';
@@ -386,7 +432,7 @@
       + grp('Society Details', row('Society Name', d.society) + row('Society Mobile Number', d.societyMobile))
       + grp('Member Details', row('Member Name', d.memberName + (d.memberType === 'Other' ? ' (Other - not onboarded)' : ' (' + d.memberId + ')')) + row('Member Mobile Number', d.memberMobile)
         + row('District', d.district) + row('Block', d.block) + row('Village', d.village) + row('Gram Panchayat', d.gp))
-      + grp('Quantity &amp; Area', row('Allocated Quantity (Qt)', d.allocQty) + row('Area (Hectare)', d.area) + (isDist() ? '' : row('Sowing Area (Hectare)', d.sowingArea)
+      + grp('Quantity &amp; Area', row('Male Allocated Quantity (Qt)', d.maleQty) + row('Female Allocated Quantity (Qt)', d.femaleQty) + row('Total Allocated Quantity (Qt)', d.allocQty) + row('Area (Hectare)', d.area) + (isDist() ? '' : row('Sowing Area (Hectare)', d.sowingArea)
         + row('Inspected Area (Hectare)', d.inspectedArea) + row('Passed Area (Hectare)', d.passedArea)) + row('Expected Quantity (Qt)', d.expectedQty) + row('Distribution Date', d.distDate))
       + '<div class="card-header" style="border-top:1px solid #E0E0E0;border-bottom:none;justify-content:flex-end;"><div style="display:flex;gap:8px;">'
       + '<button class="btn btn-gray" onclick="App.navigate(\'' + base() + '\')"><span class="material-icons">arrow_back</span> Back</button>'
@@ -398,12 +444,14 @@
   // A recollection completes a distribution: area inspection + produce taken back from the member,
   // grading, lot / tag, sample, certification result (pass and fail quantity) and packing.
   // ══════════════════════════════════════════════
-  var RC_FIELDS = ['recolDate', 'area', 'sowingArea', 'inspectedArea', 'passedArea', 'actualQty', 'gradedQty', 'lotNo', 'tagNo', 'sampleQty', 'passQty', 'failQty', 'packedQty', 'remarks'];
+  var RC_FIELDS = ['recolDate', 'maleRecQty', 'femaleRecQty', 'hybridRecQty', 'area', 'sowingArea', 'inspectedArea', 'passedArea', 'actualQty', 'gradedQty', 'lotNo', 'tagNo', 'sampleQty', 'passQty', 'failQty', 'packedQty', 'remarks'];
   // Demo: the first distribution is already recollected.
   (function () {
     var d = App.state.hybridRecollection[0];
-    if (d) Object.assign(d, { recollected: true, recolDate: '2025-10-20', actualQty: 30, gradedQty: 27, gradedLoss: 3, lotNo: 'HY-MZ-25-001', tagNo: 'TAG-HY-250117',
-      sampleQty: 2, resultTypes: 'Pass, Fail', passQty: 25, failQty: 2, certResult: 'Partially Passed', packedQty: 25, remarks: '' });
+    if (d) Object.assign(d, {
+      recollected: true, recolDate: '2025-10-20', recolTypes: 'Hybrid', maleRecQty: 0, femaleRecQty: 0, hybridRecQty: 30, actualQty: 30, gradedQty: 27, gradedLoss: 3, lotNo: 'HY-MZ-25-001', tagNo: 'TAG-HY-250117',
+      sampleQty: 2, resultTypes: 'Pass, Fail', passQty: 25, failQty: 2, certResult: 'Partially Passed', packedQty: 25, remarks: ''
+    });
   }());
   App.state.rcForm = null;
   var certResult = function (pass, fail) { return pass > 0 && fail > 0 ? 'Partially Passed' : pass > 0 ? 'Passed' : fail > 0 ? 'Failed' : ''; };
@@ -412,9 +460,19 @@
   var memberKey = function (d) { return d.memberId ? d.memberId : 'other:' + String(d.memberName || '').toLowerCase() + ':' + (d.memberMobile || ''); };
   var pendingFor = function (key, keepId) { return App.hrcList().filter(function (x) { return memberKey(x) === key && (!x.recollected || x.id === keepId); }); };
   var resTypes = function () { return App.msValues('rc-result'); };
+  var recTypes = function () { return App.msValues('rc-type'); };
+  var REC = [['Male', 'maleRecQty', 'rc-mrec-wrap'], ['Female', 'femaleRecQty', 'rc-frec-wrap'], ['Hybrid', 'hybridRecQty', 'rc-hrec-wrap']];
+  // Actual Quantity = sum of the ticked Male / Female / Hybrid quantities.
+  var actualOf = function (f) { var t = recTypes(); return r2(REC.reduce(function (s, x) { return s + (t.indexOf(x[0]) > -1 ? Number(f[x[1]]) || 0 : 0); }, 0)); };
+  App.rcRecTypes = function (arr) {
+    REC.forEach(function (x) { var w = document.getElementById(x[2]); if (w) w.style.display = arr.indexOf(x[0]) > -1 ? '' : 'none'; });
+    App.rcSet('_', '');
+  };
 
   App.rcSet = function (k, v) {
     var f = RF(); if (!f) return; f[k] = v;
+    f.actualQty = recTypes().length ? actualOf(f) : '';
+    var act = document.getElementById('rc-actual'); if (act) act.value = f.actualQty === '' ? '—' : f.actualQty + ' Qt';
     var n = function (x) { return f[x] === '' || f[x] == null ? null : Number(f[x]); };
     var t = resTypes();
     var loss = document.getElementById('rc-loss');
@@ -436,6 +494,7 @@
     if (!f.recolDate) f.recolDate = today();
     var t = d && d.resultTypes ? String(d.resultTypes).split(',').map(function (x) { return x.trim(); }).filter(Boolean) : [];
     App.msSetValues('rc-result', t);
+    App.msSetValues('rc-type', d && d.recolTypes ? String(d.recolTypes).split(',').map(function (x) { return x.trim(); }).filter(Boolean) : []);
   };
   App.rcPickMember = function (key) {
     var f = RF(); if (!f) return;
@@ -476,9 +535,9 @@
     var dists = f.memberKey ? pendingFor(f.memberKey, f.distId) : [];
     var distSel = dists.length > 1
       ? '<div class="form-group"><label>Hybrid Seed Distributed' + req + '</label><select class="form-control" onchange="App.rcPickDist(this.value)"' + (isEdit ? ' disabled' : '') + '>'
-        + '<option value="">Select distribution</option>'
-        + dists.map(function (x) { return '<option value="' + x.id + '"' + (x.id === f.distId ? ' selected' : '') + '>' + esc(x.crop + ' ' + x.variety + ' - ' + x.allocQty + ' Qt (' + x.season + ' ' + x.finYear + ')') + '</option>'; }).join('')
-        + '</select>' + err('distId') + '</div>'
+      + '<option value="">Select distribution</option>'
+      + dists.map(function (x) { return '<option value="' + x.id + '"' + (x.id === f.distId ? ' selected' : '') + '>' + esc(x.crop + ' ' + x.variety + ' - ' + x.allocQty + ' Qt (' + x.season + ' ' + x.finYear + ')') + '</option>'; }).join('')
+      + '</select>' + err('distId') + '</div>'
       : '';
     var section = function (icon, title, body) {
       return '<div class="form-section"><div class="form-section-title"><span class="material-icons">' + icon + '</span> ' + title + '</div><div class="form-grid">' + body + '</div></div>';
@@ -489,7 +548,7 @@
     };
     var num = function (k) { return f[k] === '' || f[k] == null ? null : Number(f[k]); };
     var loss = num('actualQty') != null && num('gradedQty') != null ? r2(num('actualQty') - num('gradedQty')) + ' Qt' : '—';
-    var t = resTypes();
+    var t = resTypes(), rt = recTypes();
     var wrapIn = function (wrap, show, html) { return html.replace('<div class="form-group">', '<div class="form-group" id="' + wrap + '"' + (show ? '' : ' style="display:none;"') + '>'); };
 
     var body = section('person_search', 'Select Member', memSel + distSel
@@ -497,7 +556,7 @@
     if (d) {
       body += section('grass', 'Distributed Hybrid Seed (auto-filled)', ro('Procurement Year', v('finYear')) + ro('Season', v('season')) + ro('Crop', v('crop')) + ro('Hybrid Seed Variety', v('variety'))
         + ro('Parental Seed Variety', v('parentalType')) + (v('maleParent') ? ro('Male Parent Variety', v('maleParent')) : '') + (v('femaleParent') ? ro('Female Parent Variety', v('femaleParent')) : '')
-        + ro('Allocated Quantity (Qt)', v('allocQty')) + ro('Expected Quantity (Qt)', v('expectedQty')) + ro('Distribution Date', v('distDate')))
+        + ro('Male Allocated Quantity (Qt)', v('maleQty') || 0) + ro('Female Allocated Quantity (Qt)', v('femaleQty') || 0) + ro('Total Allocated Quantity (Qt)', v('allocQty')) + ro('Expected Quantity (Qt)', v('expectedQty')) + ro('Distribution Date', v('distDate')))
         + section('apartment', 'Society &amp; Member Details (auto-filled)', ro('Society Name', v('society')) + ro('Society Mobile Number', v('societyMobile'))
           + ro('Member Mobile Number', v('memberMobile')) + ro('District', v('district')) + ro('Block', v('block')) + ro('Village', v('village')) + ro('Gram Panchayat', v('gp')))
         + section('fact_check', 'Area &amp; Field Inspection',
@@ -507,7 +566,11 @@
           + rin('Passed Area (Hectare)', 'passedArea', 'number', 'e.g. 2.2', true))
         + section('inventory', 'Recollection &amp; Grading',
           rin('Recollection Date', 'recolDate', 'date', '', true)
-          + rin('Actual Quantity (Qt)', 'actualQty', 'number', 'Produce received', true)
+          + '<div class="form-group"><label>Recollection Type' + req + '</label>' + App.msRender('rc-type', ['Male', 'Female', 'Hybrid'], false, '', App.rcRecTypes, 'Type') + err('recolType') + '</div>'
+          + wrapIn('rc-mrec-wrap', rt.indexOf('Male') > -1, rin('Male Seed Quantity (Qt)', 'maleRecQty', 'number', 'Male seed recollected', true))
+          + wrapIn('rc-frec-wrap', rt.indexOf('Female') > -1, rin('Female Seed Quantity (Qt)', 'femaleRecQty', 'number', 'Female seed recollected', true))
+          + wrapIn('rc-hrec-wrap', rt.indexOf('Hybrid') > -1, rin('Hybrid Seed Quantity (Qt)', 'hybridRecQty', 'number', 'Hybrid seed recollected', true))
+          + ro('Actual Quantity (Qt)', rt.length ? actualOf(f) + ' Qt' : '—', 'rc-actual') + err('actualQty')
           + rin('Graded Seed Quantity (Qt)', 'gradedQty', 'number', 'After grading', true)
           + rin('Lot Number', 'lotNo', 'text', 'e.g. HY-MZ-25-002', true)
           + rin('Tag Number', 'tagNo', 'text', 'e.g. TAG-HY-250118', true)
@@ -519,7 +582,7 @@
           + ro('Certification Result', certResult(t.indexOf('Pass') > -1 ? num('passQty') || 0 : 0, t.indexOf('Fail') > -1 ? num('failQty') || 0 : 0) || '—', 'rc-result-txt')
           + ro('Graded Loss (Qt)', loss, 'rc-loss')
           + rin('Packed Quantity (Qt)', 'packedQty', 'number', 'Packed from passed seed', true))
-        + '<div style="font-size:.75rem;color:#757575;margin:-6px 0 12px;">Passed Area ≤ Inspected Area ≤ Sowing Area ≤ Area. Graded Loss = Actual Quantity - Graded Seed Quantity. Pass + Fail Quantity = Graded Seed Quantity. Packed Quantity cannot be more than the Pass Quantity.</div>'
+        + '<div style="font-size:.75rem;color:#757575;margin:-6px 0 12px;">Passed Area ≤ Inspected Area ≤ Sowing Area ≤ Area. Actual Quantity = Male + Female + Hybrid quantity. Graded Loss = Actual Quantity - Graded Seed Quantity. Pass + Fail Quantity = Graded Seed Quantity. Packed Quantity cannot be more than the Pass Quantity.</div>'
         + '<div class="form-group"><label>Remarks</label><textarea class="form-control" rows="2" oninput="App.rcSet(\'remarks\',this.value)">' + esc(f.remarks) + '</textarea></div>';
     }
     return '<div class="page-header"><h1>' + (isEdit ? 'Edit' : 'New') + ' Hybrid Seed Recollection</h1><p>Select the member: the hybrid seed distributed to them is filled automatically. Then enter the inspection, grading, certification result and packing.</p></div>'
@@ -534,6 +597,10 @@
     var d = byId(f.distId), e = {};
     var num = function (k) { return f[k] === '' || f[k] == null ? null : Number(f[k]); };
     var t = resTypes(), hasP = t.indexOf('Pass') > -1, hasF = t.indexOf('Fail') > -1;
+    var rt = recTypes();
+    if (!rt.length) e.recolType = 'Select Male, Female or Hybrid.';
+    REC.forEach(function (x) { if (rt.indexOf(x[0]) > -1 && !(Number(f[x[1]]) > 0)) e[x[1]] = x[0] + ' seed quantity must be greater than 0.'; });
+    f.actualQty = rt.length ? actualOf(f) : '';
     if (!f.memberKey) e.memberKey = 'Select the member.';
     else if (!d) e.distId = 'Select the distribution.';
     var area = num('area'), sow = num('sowingArea'), ins = num('inspectedArea'), pas = num('passedArea');
@@ -544,7 +611,7 @@
     if (pas == null || pas < 0) e.passedArea = 'Passed area is required.'; else if (ins != null && pas > ins) e.passedArea = 'Passed area cannot be more than the inspected area.';
     if (!f.recolDate) e.recolDate = 'Recollection date is required.';
     else if (d && d.distDate && f.recolDate < d.distDate) e.recolDate = 'Recollection date cannot be before the distribution date.';
-    if (act == null || act <= 0) e.actualQty = 'Actual quantity must be greater than 0.';
+    if (rt.length && (act == null || act <= 0) && !REC.some(function (x) { return e[x[1]]; })) e.actualQty = 'Actual quantity must be greater than 0.';
     if (gr == null || gr < 0) e.gradedQty = 'Graded seed quantity is required.'; else if (act != null && gr > act) e.gradedQty = 'Graded quantity cannot be more than the actual quantity.';
     if (!String(f.lotNo || '').trim()) e.lotNo = 'Lot number is required.';
     else if (App.hrcList().some(function (x) { return x.id !== f.distId && x.recollected && String(x.lotNo).toLowerCase() === String(f.lotNo).trim().toLowerCase(); })) e.lotNo = 'This lot number is already used.';
@@ -555,13 +622,15 @@
     if (hasF && (fq == null || fq <= 0)) e.failQty = 'Fail quantity is required.';
     if (t.length && !e.passQty && !e.failQty && gr != null && r2((pq || 0) + (fq || 0)) !== r2(gr)) e[hasF ? 'failQty' : 'passQty'] = 'Pass + Fail quantity must equal the graded seed quantity (' + gr + ' Qt).';
     if (pk == null || pk < 0) e.packedQty = 'Packed quantity is required.'; else if (pk > (pq || 0)) e.packedQty = 'Packed quantity cannot be more than the pass quantity.';
-    ['memberKey', 'distId', 'result'].concat(RC_FIELDS).forEach(function (k) {
+    ['memberKey', 'distId', 'result', 'recolType', 'actualQty'].concat(RC_FIELDS).forEach(function (k) {
       var el = document.getElementById('hrcerr-' + k);
       if (el) { el.textContent = e[k] || ''; el.style.display = e[k] ? 'block' : 'none'; }
     });
     if (Object.keys(e).length) { App.showToast('Please fix the highlighted fields.'); return; }
     Object.assign(d, {
-      recollected: true, recolDate: f.recolDate, area: area, sowingArea: sow, inspectedArea: ins, passedArea: pas, actualQty: act, gradedQty: gr, gradedLoss: r2(act - gr),
+      recollected: true, recolDate: f.recolDate, recolTypes: rt.join(', '),
+      maleRecQty: rt.indexOf('Male') > -1 ? Number(f.maleRecQty) : 0, femaleRecQty: rt.indexOf('Female') > -1 ? Number(f.femaleRecQty) : 0, hybridRecQty: rt.indexOf('Hybrid') > -1 ? Number(f.hybridRecQty) : 0,
+      area: area, sowingArea: sow, inspectedArea: ins, passedArea: pas, actualQty: act, gradedQty: gr, gradedLoss: r2(act - gr),
       lotNo: String(f.lotNo).trim(), tagNo: String(f.tagNo).trim(), sampleQty: smp, resultTypes: t.join(', '), passQty: pq || 0, failQty: fq || 0, certResult: certResult(pq || 0, fq || 0), packedQty: pk,
       remarks: f.remarks || '', updatedAt: today()
     });
@@ -590,11 +659,13 @@
     var val = function (x, u) { return x === '' || x == null ? '—' : x + (u || ''); };
     var listHead = ['Proc. Year', 'Season', 'Crop', 'Hybrid Variety', 'Member', 'Alloc Qty (Qt)', 'Graded Qty (Qt)', 'Packed Qty (Qt)', 'Status'];
     App._reportData = App._reportData || {};
-    App._reportData['soc-hrc'] = { title: 'Hybrid Seed Recollection', subtitle: list.length + ' records', head: head,
+    App._reportData['soc-hrc'] = {
+      title: 'Hybrid Seed Recollection', subtitle: list.length + ' records', head: head,
       rows: list.map(function (d) {
         return [d.finYear, d.season, d.crop, d.variety, d.memberName, d.allocQty, val(d.passedArea), val(d.actualQty), val(d.gradedQty), val(d.lotNo), val(d.tagNo),
-          d.recollected ? d.passQty + ' / ' + d.failQty : '—', val(d.packedQty), d.recollected ? 'Recollected' : 'Pending Recollection'];
-      }), foot: [] };
+        d.recollected ? d.passQty + ' / ' + d.failQty : '—', val(d.packedQty), d.recollected ? 'Recollected' : 'Pending Recollection'];
+      }), foot: []
+    };
     var rows = list.map(function (d) {
       return '<tr><td>' + esc(d.finYear) + '</td><td>' + esc(d.season) + '</td><td>' + esc(d.crop) + '</td>'
         + '<td><div style="font-weight:500;">' + esc(d.variety) + '</div><div style="font-size:.72rem;color:#9E9E9E;">' + esc(d.maleParent || '—') + ' x ' + esc(d.femaleParent || '—') + '</div></td>'
@@ -648,10 +719,12 @@
     var grp = function (t, body) { return '<div class="card-header" style="border-top:1px solid #E0E0E0;"><h3>' + t + '</h3></div><div class="card-body">' + body + '</div>'; };
     var u = function (x, s) { return x === '' || x == null ? '' : x + s; };
     var rc = d.recollected
-      ? grp('Recollection &amp; Grading', row('Recollection Date', d.recolDate) + row('Actual Quantity', u(d.actualQty, ' Qt')) + row('Graded Seed Quantity', u(d.gradedQty, ' Qt'))
+      ? grp('Recollection &amp; Grading', row('Recollection Date', d.recolDate) + row('Recollection Type', d.recolTypes)
+        + (d.maleRecQty ? row('Male Seed Quantity', u(d.maleRecQty, ' Qt')) : '') + (d.femaleRecQty ? row('Female Seed Quantity', u(d.femaleRecQty, ' Qt')) : '') + (d.hybridRecQty ? row('Hybrid Seed Quantity', u(d.hybridRecQty, ' Qt')) : '')
+        + row('Actual Quantity', u(d.actualQty, ' Qt')) + row('Graded Seed Quantity', u(d.gradedQty, ' Qt'))
         + row('Graded Loss', u(d.gradedLoss, ' Qt')) + row('Lot Number', d.lotNo) + row('Tag Number', d.tagNo) + row('Sample Seed Quantity', u(d.sampleQty, ' Kg')))
-        + grp('Result for Certification', row('Result', d.resultTypes) + row('Pass Quantity', u(d.passQty, ' Qt')) + row('Fail Quantity', u(d.failQty, ' Qt')) + row('Certification Result', d.certResult)
-          + row('Packed Quantity', u(d.packedQty, ' Qt')) + row('Remarks', d.remarks))
+      + grp('Result for Certification', row('Result', d.resultTypes) + row('Pass Quantity', u(d.passQty, ' Qt')) + row('Fail Quantity', u(d.failQty, ' Qt')) + row('Certification Result', d.certResult)
+        + row('Packed Quantity', u(d.packedQty, ' Qt')) + row('Remarks', d.remarks))
       : grp('Recollection', '<div style="color:#E65100;font-size:.88rem;">Recollection is pending for this distribution.</div>');
     // Insert before the action bar; replace the Edit button with Recollect / Edit Recollection.
     var bar = html.lastIndexOf('<div class="card-header" style="border-top:1px solid #E0E0E0;border-bottom:none;');
@@ -663,8 +736,10 @@
   };
 
   // ── Router, header, sidebar ──
-  var PAGES = { 'soc-hrc': 'Hybrid Seed Recollection Management', 'soc-hrc-add': 'New Hybrid Seed Recollection', 'soc-hrc-edit': 'Edit Hybrid Seed Recollection', 'soc-hrc-view': 'Hybrid Seed Recollection Details',
-    'soc-hds': 'Hybrid Seed Distribution to Member', 'soc-hds-add': 'New Hybrid Seed Distribution', 'soc-hds-edit': 'Edit Hybrid Seed Distribution', 'soc-hds-view': 'Hybrid Seed Distribution Details' };
+  var PAGES = {
+    'soc-hrc': 'Hybrid Seed Recollection Management', 'soc-hrc-add': 'New Hybrid Seed Recollection', 'soc-hrc-edit': 'Edit Hybrid Seed Recollection', 'soc-hrc-view': 'Hybrid Seed Recollection Details',
+    'soc-hds': 'Hybrid Seed Distribution to Member', 'soc-hds-add': 'New Hybrid Seed Distribution', 'soc-hds-edit': 'Edit Hybrid Seed Distribution', 'soc-hds-view': 'Hybrid Seed Distribution Details'
+  };
   var _page = App.renderPage.bind(App);
   App.renderPage = function () {
     switch (this.state.currentPage) {

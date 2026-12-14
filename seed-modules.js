@@ -589,9 +589,9 @@ App.smRenderHybridForm = function (mode) {
     /* Section 2b: price and charges */
     + '<div class="form-section"><div class="form-section-title"><span class="material-icons">payments</span> Seed Price &amp; Charges</div>'
     + '<div class="form-grid">'
-    + App._hfNum('Male Seed Price (' + RS + ' / Quintal)', 'hf-mprice', rec ? nz(rec.malePrice) : '', sM, 'e.g. 3500')
+    + App._hfNum('Male Seed Price (' + RS + ' / Quintal)', 'hf-mprice', rec && rec.maleQty ? rec.malePrice : '', sM, 'e.g. 3500')
     + App._hfAutoW('Male Seed Amount (Qty x Price)', 'hf-mamt', calc.male, sM)
-    + App._hfNum('Female Seed Price (' + RS + ' / Quintal)', 'hf-fprice', rec ? nz(rec.femalePrice) : '', sF, 'e.g. 3200')
+    + App._hfNum('Female Seed Price (' + RS + ' / Quintal)', 'hf-fprice', rec && rec.femaleQty ? rec.femalePrice : '', sF, 'e.g. 3200')
     + App._hfAutoW('Female Seed Amount (Qty x Price)', 'hf-famt', calc.female, sF)
     + App._hfAuto('Total Seed Amount (Male + Female)', 'hf-seedamt', calc.seed)
     + App._hfAuto('Handling Charges (10% of Total)', 'hf-handling', calc.handling)
@@ -668,9 +668,9 @@ App.smHybridSave = function (mode) {
   var num = function (id) { return parseFloat(App._smGet(id)) || 0; };
   var mq = hasMale ? num('hf-mqty') : 0, mp = hasMale ? num('hf-mprice') : 0, fq = hasFemale ? num('hf-fqty') : 0, fp = hasFemale ? num('hf-fprice') : 0;
   if (hasMale && mq <= 0) { App._smErr('hf-mqty', 'Male allocated quantity is required.'); ok = false; }
-  if (hasMale && mp <= 0) { App._smErr('hf-mprice', 'Male seed price per quintal is required.'); ok = false; }
+  if (hasMale && (App._smGet('hf-mprice') === '' || mp < 0)) { App._smErr('hf-mprice', 'Male seed price per quintal is required (0 or more).'); ok = false; }
   if (hasFemale && fq <= 0) { App._smErr('hf-fqty', 'Female allocated quantity is required.'); ok = false; }
-  if (hasFemale && fp <= 0) { App._smErr('hf-fprice', 'Female seed price per quintal is required.'); ok = false; }
+  if (hasFemale && (App._smGet('hf-fprice') === '' || fp < 0)) { App._smErr('hf-fprice', 'Female seed price per quintal is required (0 or more).'); ok = false; }
   var c2 = App._hfCalc2(mq, mp, fq, fp);
   allocQty = c2.qty;
   if (!expProd) { App._smErr('hf-expprod', 'Expected production required.'); ok = false; }

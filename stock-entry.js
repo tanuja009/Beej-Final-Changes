@@ -257,7 +257,14 @@ App.seSet = function (key, val) {
   if (key === 'seedType') { f.seedClass = ''; f.specific = {}; f.sourceType = ''; f.variety = ''; f.varieties = []; f.subVariety = ''; App.msReset('se-variety'); App.msReset('se-ptype'); }
   if (key === 'season' && f.seedType === 'Hybrid Seed') { App.render(); return; }
   if (key === 'season') { f.crop = ''; f.variety = ''; f.varieties = []; f.subVariety = ''; App.msReset('se-variety'); }
-  if (key === 'crop') { f.variety = ''; f.varieties = []; f.subVariety = ''; App.msReset('se-variety'); }
+  if (key === 'crop') {
+    f.variety = ''; f.varieties = []; f.subVariety = ''; App.msReset('se-variety');
+    if (f.seedType === 'Hybrid Seed' && f.specific) {
+      var vs = App.varietiesForCrop ? App.varietiesForCrop(val) : [];
+      if (vs.indexOf(f.specific.maleParent) < 0) f.specific.maleParent = '';
+      if (vs.indexOf(f.specific.femaleParent) < 0) f.specific.femaleParent = '';
+    }
+  }
   if (key === 'variety') { f.subVariety = ''; }
   App.render();
 };
@@ -383,11 +390,11 @@ App.seRenderForm = function () {
     var esc = function (v) { return String(v == null ? '' : v).replace(/"/g, '&quot;'); };
     var parentBox = function (label, key, wrap, show) {
       return '<div class="form-group" id="' + wrap + '"' + (show ? '' : ' style="display:none;"') + '><label>' + label + req + '</label>'
-        + '<input class="form-control" value="' + esc(sp[key]) + '" placeholder="Enter ' + label.toLowerCase() + '" oninput="App.seLiveSpecific(\'' + key + '\',this.value)">'
+        + '<select class="form-control" onchange="App.seLiveSpecific(\'' + key + '\',this.value)">' + App._hfVarietyOpts(f.crop, sp[key]) + '</select>'
         + '<div class="se-err" id="err-' + key + '"></div></div>';
     };
     hybridHtml = '<div class="form-group"><label>Hybrid Seed Variety' + req + '</label>'
-      + '<input class="form-control" value="' + esc(f.variety) + '" placeholder="Enter hybrid seed variety" oninput="App.seLive(\'variety\',this.value)"><div class="se-err" id="err-variety"></div></div>'
+      + '<select class="form-control" onchange="App.seLive(\'variety\',this.value)">' + App._hfVarietyOpts(f.crop, f.variety) + '</select><div class="se-err" id="err-variety"></div></div>'
       + '<div class="form-group"><label>Parental Seed Variety' + req + '</label>'
       + App.msRender('se-ptype', ['Male', 'Female'], false, '', App.seSetParentTypes, 'Parent')
       + '<div class="se-err" id="err-ptype"></div></div>'
@@ -408,7 +415,7 @@ App.seRenderForm = function () {
     + '<div class="form-group"><label>Seed Type <span style="color:#F44336">*</span></label><select class="form-control" onchange="App.seSet(\'seedType\',this.value)">' + seOpt(App._seSeedTypes, f.seedType, 'Select Seed Type') + '</select><div class="se-err" id="err-seedType"></div></div>'
     + '<div class="form-group"><label>Season <span style="color:#F44336">*</span></label><select class="form-control" onchange="App.seSet(\'season\',this.value)">' + seOpt(App._seSeasons(), f.season, 'Select Season') + '</select><div class="se-err" id="err-season"></div></div>'
     + (isHybrid
-      ? '<div class="form-group"><label>Crop <span style="color:#F44336">*</span></label><input class="form-control" value="' + String(f.crop || '').replace(/"/g, '&quot;') + '" placeholder="Enter crop name" oninput="App.seLive(\'crop\',this.value)"><div class="se-err" id="err-crop"></div></div>'
+      ? '<div class="form-group"><label>Crop <span style="color:#F44336">*</span></label><select class="form-control" onchange="App.seSet(\'crop\',this.value)">' + seOpt(App._hfCrops(f.crop), f.crop, 'Select Crop') + '</select><div class="se-err" id="err-crop"></div></div>'
       : '<div class="form-group"><label>Crop <span style="color:#F44336">*</span></label><select class="form-control" onchange="App.seSet(\'crop\',this.value)"' + (f.season ? '' : ' disabled') + '>' + seOpt(crops, f.crop, f.season ? 'Select Crop' : 'Select Season first') + '</select><div class="se-err" id="err-crop"></div></div>')
     + (isHybrid ? hybridHtml : '<div class="form-group"><label>Variety <span style="color:#F44336">*</span></label>' + varietyFieldHtml + '<div class="se-err" id="err-variety"></div>' + varietyNote + '</div>'
       + '<div class="form-group"><label>Sub-Variety</label><select class="form-control" id="se-subvar" onchange="App.seSet(\'subVariety\',this.value)"' + (f.variety ? '' : ' disabled') + '>' + seOpt(subs, f.subVariety, f.variety ? 'Select Sub-Variety (optional)' : (App._seFormVarieties(f).length > 1 ? 'N/A (multiple varieties)' : (isEdit || f.crop ? 'Select Variety first' : 'Select Crop first'))) + '</select></div>')

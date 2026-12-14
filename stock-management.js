@@ -966,7 +966,7 @@ App.smSaveSeason = function () {
   if (existing.some(function (s) { return s.name.toLowerCase() === name.toLowerCase(); })) { alert('Season "' + name + '" already exists.'); return; }
   if (SM.formMode === 'edit') {
     var r = SM.seasons.find(function (s) { return s.id === SM.editId; });
-    if (r) { r.name = name; r.code = code; r.desc = g('ss-desc'); r.status = g('ss-status'); }
+    if (r) { r.seedType = seedType; r.name = name; r.code = code; r.desc = g('ss-desc'); r.status = g('ss-status'); }
     App.showToast('Season updated successfully.');
   } else {
     SM.seasons.push({ id: App._smNextId(SM.seasons, 'SEA-'), name: name, code: code, desc: g('ss-desc'), status: g('ss-status') || 'Active', created: new Date().toISOString().split('T')[0] });
@@ -984,9 +984,9 @@ App.smCropList = function () {
     + '<div class="card"><div class="card-header"><h3>Crops (' + rows.length + ')</h3>'
     + '<button class="btn btn-primary btn-sm" onclick="App.state.sm.editId=null;App.state.sm.formMode=\'add\';App.navigate(\'sm-crop-form\')"><span class="material-icons">add</span> Create Crop</button>'
     + '</div><div class="card-body" style="padding:0;"><div class="table-wrap"><table>'
-    + '<thead><tr><th>Sr.</th><th>Crop Name</th><th>Code</th><th>Season</th><th>Description</th><th>Status</th><th>Created</th><th>Action</th></tr></thead><tbody>'
+    + '<thead><tr><th>Sr.</th><th>Seed Type</th><th>Crop Name</th><th>Code</th><th>Season</th><th>Description</th><th>Status</th><th>Created</th><th>Action</th></tr></thead><tbody>'
     + rows.map(function (r, i) {
-      return '<tr><td>' + (i + 1) + '</td><td><b>' + r.name + '</b></td><td>' + (r.code || '—') + '</td><td style="font-size:0.8rem;">' + (r.seasons || []).join(', ') + '</td><td style="font-size:0.78rem;">' + (r.desc || '') + '</td>'
+      return '<tr><td>' + (i + 1) + '</td><td><span class="badge ' + ((r.seedType || 'Breeder Seed') === 'Hybrid Seed' ? 'badge-purple' : 'badge-info') + '">' + (r.seedType || 'Breeder Seed') + '</span></td><td><b>' + r.name + '</b></td><td>' + (r.code || '—') + '</td><td style="font-size:0.8rem;">' + (r.seasons || []).join(', ') + '</td><td style="font-size:0.78rem;">' + (r.desc || '') + '</td>'
         + '<td>' + App._smBdg(r.status) + '</td><td style="font-size:0.78rem;">' + (r.created || '') + '</td>'
         + '<td><div class="action-btns">'
         + '<button class="btn btn-outline btn-sm" title="Edit" onclick="App.state.sm.editId=\'' + r.id + '\';App.state.sm.formMode=\'edit\';App.navigate(\'sm-crop-form\')"><span class="material-icons" style="font-size:14px;">edit</span></button>'
@@ -998,6 +998,17 @@ App.smCropList = function () {
 App.smToggleCrop = function (id) {
   var r = SM.crops.find(function (c) { return c.id === id; });
   if (r) { r.status = r.status === 'Active' ? 'Inactive' : 'Active'; App.showToast('Crop status updated.'); App.render(); }
+};
+// Crop Name field for the chosen Seed Type: Breeder Seed = crop dropdown, Hybrid Seed = typed crop name.
+App._smCropNameField = function (seedType, val) {
+  var esc = function (x) { return String(x == null ? '' : x).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'); };
+  return seedType === 'Hybrid Seed'
+    ? '<input class="form-control" id="cf-name" value="' + esc(val) + '" placeholder="Enter crop name">'
+    : '<select class="form-control" id="cf-name"><option value="">Select Crop</option>' + App._smCropNameOpts(val || '') + '</select>';
+};
+App.smCropSeedType = function (seedType) {
+  var w = document.getElementById('cf-name-wrap'); if (!w) return;
+  w.innerHTML = App._smCropNameField(seedType, '');
 };
 App.smCropForm = function () {
   var mode = SM.formMode || 'add';
@@ -1012,7 +1023,9 @@ App.smCropForm = function () {
     + '<div class="card"><div class="card-body">'
     + '<div class="form-section"><div class="form-section-title"><span class="material-icons">grass</span> Crop Details</div>'
     + '<div class="form-grid">'
-    + '<div class="form-group"><label>Crop Name <span style="color:#F44336">*</span></label><select class="form-control" id="cf-name"><option value="">Select Crop</option>' + App._smCropNameOpts(r ? r.name : '') + '</select></div>'
+    + '<div class="form-group"><label>Seed Type <span style="color:#F44336">*</span></label><select class="form-control" id="cf-seedtype" onchange="App.smCropSeedType(this.value)">'
+    + ['Breeder Seed', 'Hybrid Seed'].map(function (t) { return '<option' + (((r && r.seedType) || 'Breeder Seed') === t ? ' selected' : '') + '>' + t + '</option>'; }).join('') + '</select></div>'
+    + '<div class="form-group"><label>Crop Name <span style="color:#F44336">*</span></label><div id="cf-name-wrap">' + App._smCropNameField((r && r.seedType) || 'Breeder Seed', r ? r.name : '') + '</div></div>'
     + '<div class="form-group"><label>Crop Code <span style="color:#F44336">*</span></label><input class="form-control" id="cf-code" value="' + (r ? r.code : '') + '" placeholder="e.g. PDY" style="text-transform:uppercase;"></div>'
     + '<div class="form-group" style="grid-column:1/-1;"><label>Season</label><div style="display:flex;flex-wrap:wrap;gap:8px;padding:8px 0;">' + (seasonChecks || '<span style="color:#9E9E9E;font-size:0.82rem;">No active seasons</span>') + '</div></div>'
     + '<div class="form-group" style="grid-column:1/-1;"><label>Description</label><textarea class="form-control" id="cf-desc" rows="2">' + (r ? (r.desc || '') : '') + '</textarea></div>'
@@ -1024,20 +1037,20 @@ App.smCropForm = function () {
 };
 App.smSaveCrop = function () {
   var g = function (id) { var e = document.getElementById(id); return e ? e.value.trim() : ''; };
-  var name = g('cf-name'), code = g('cf-code').toUpperCase();
+  var name = g('cf-name'), code = g('cf-code').toUpperCase(), seedType = g('cf-seedtype') || 'Breeder Seed';
   if (!name || !code) { alert('Please fill Crop Name and Code.'); return; }
   var seasons = [];
   var chks = document.querySelectorAll('.cf-season-chk');
   for (var i = 0; i < chks.length; i++) { if (chks[i].checked) seasons.push(chks[i].value); }
   var existing = SM.crops.filter(function (c) { return c.id !== SM.editId; });
   if (existing.some(function (c) { return (c.code || '').toUpperCase() === code; })) { alert('Crop Code "' + code + '" already exists.'); return; }
-  if (existing.some(function (c) { return c.name.toLowerCase() === name.toLowerCase(); })) { alert('Crop "' + name + '" already exists.'); return; }
+  if (existing.some(function (c) { return c.name.toLowerCase() === name.toLowerCase() && (c.seedType || 'Breeder Seed') === seedType; })) { alert('Crop "' + name + '" already exists for ' + seedType + '.'); return; }
   if (SM.formMode === 'edit') {
     var r = SM.crops.find(function (c) { return c.id === SM.editId; });
     if (r) { r.name = name; r.code = code; r.seasons = seasons; r.desc = g('cf-desc'); r.status = g('cf-status'); }
     App.showToast('Crop updated successfully.');
   } else {
-    SM.crops.push({ id: App._smNextId(SM.crops, 'CRP-'), name: name, code: code, seasons: seasons, desc: g('cf-desc'), status: g('cf-status') || 'Active', created: new Date().toISOString().split('T')[0] });
+    SM.crops.push({ id: App._smNextId(SM.crops, 'CRP-'), seedType: seedType, name: name, code: code, seasons: seasons, desc: g('cf-desc'), status: g('cf-status') || 'Active', created: new Date().toISOString().split('T')[0] });
     App.showToast('Crop created successfully.');
   }
   App.navigate('sm-crop');

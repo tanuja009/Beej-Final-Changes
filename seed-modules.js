@@ -446,11 +446,35 @@ App.smRenderHybridList = function () {
 // ══════════════════════════════════════════════
 // Male / Female parent variety text boxes: filled from Hybrid Seed Variety when Male / Female is selected (or typed).
 // Shown only when its type (Male / Female) is ticked in "Parental Seed Variety".
-App._hfParentField = function (label, id, show, val) {
-  var ph = id === 'hf-male' ? 'Enter male parent variety' : 'Enter female parent variety';
+App._hfParentField = function (label, id, show, val, crop) {
   return '<div class="form-group" id="' + id + '-wrap"' + (show ? '' : ' style="display:none;"') + '><label>' + label + ' <span style="color:#F44336">*</span></label>'
-    + '<input type="text" id="' + id + '" class="form-control" value="' + String(val || '').replace(/"/g, '&quot;') + '" placeholder="' + ph + '" autocomplete="off"/>'
+    + '<select id="' + id + '" class="form-control">' + App._hfVarietyOpts(crop, val) + '</select>'
     + '<div id="smerr-' + id + '" style="display:none;color:#C62828;font-size:.78rem;margin-top:4px;"></div></div>';
+};
+// Crops for the hybrid form: active Crop Master entries (fallback: standard crop list).
+App._hfCrops = function (current) {
+  var crops = ((App.state.sm && App.state.sm.crops) || []).filter(function (c) { return c.status === 'Active'; }).map(function (c) { return c.name; });
+  if (!crops.length) crops = (App._fcCrops || []).slice();
+  if (current && crops.indexOf(current) < 0) crops.push(current);
+  return crops;
+};
+// <option>s of the crop's varieties (Variety Master + standard list); a saved value stays selectable.
+App._hfVarietyOpts = function (crop, sel) {
+  var list = crop && App.varietiesForCrop ? App.varietiesForCrop(crop).slice() : [];
+  if (sel && list.indexOf(sel) < 0) list.unshift(sel);
+  var esc = function (x) { return String(x).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'); };
+  return '<option value="">' + (!crop ? 'Select Crop first' : list.length ? 'Select...' : 'No variety for this crop') + '</option>'
+    + list.map(function (v) { return '<option value="' + esc(v) + '"' + (v === sel ? ' selected' : '') + '>' + esc(v) + '</option>'; }).join('');
+};
+App.smHybridCropChange = function () {
+  var crop = App._smGet('hf-crop');
+  ['hf-variety', 'hf-male', 'hf-female'].forEach(function (id) {
+    var el = document.getElementById(id); if (!el) return;
+    var cur = el.value;
+    var ok = crop && App.varietiesForCrop(crop).indexOf(cur) > -1;
+    el.innerHTML = App._hfVarietyOpts(crop, ok ? cur : '');
+    el.value = ok ? cur : '';
+  });
 };
 App._hfMoney = function (n) { return '\u20B9 ' + Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
 App._hfAuto = function (label, id, val, strong) {
@@ -512,8 +536,7 @@ App.smRenderHybridForm = function (mode) {
   var seasons = ['Kharif', 'Rabi', 'Summer'];
   var societies = ['Rampur Krishi Samiti', 'Sehora Kisan Sabha', 'Bargaon Beej Samiti', 'Patan Krishi Vikas Samiti'];
   var sources = ['University', 'Research Institute'];
-  var crops = ((App.state.sm && App.state.sm.crops) || []).filter(function (c) { return c.status === 'Active'; }).map(function (c) { return c.name; });
-  if (rec && rec.crop && crops.indexOf(rec.crop) < 0) crops.push(rec.crop);
+  var crops = App._hfCrops(rec && rec.crop);
   var RS = '\u20B9';
   if (rec) App._hfMigrate();
   // Procurement Year is auto-filled: current FY for a new allocation, the saved FY (or current, if none) when editing.
@@ -536,13 +559,15 @@ App.smRenderHybridForm = function (mode) {
     + '<div class="form-group"><label>Procurement Year</label>'
     + '<input type="text" id="hf-finyear" class="form-control" value="' + finYear + '" readonly style="background:#f5f5f5;color:#2E7D32;font-weight:600;"/></div>'
     + App._smFld('Season', 'hf-season', 'select', seasons, v('season'), true)
-    + App._smFld('Crop Name', 'hf-crop', 'text', null, v('crop'), true, 'Enter crop name')
-    + App._smFld('Hybrid Seed Variety', 'hf-variety', 'text', null, v('variety'), true, 'Enter hybrid seed variety')
+    + App._smFld('Crop Name', 'hf-crop', 'select', crops, v('crop'), true, '', ' onchange="App.smHybridCropChange()"')
+    + '<div class="form-group"><label>Hybrid Seed Variety <span style="color:#F44336">*</span></label>'
+    + '<select id="hf-variety" class="form-control">' + App._hfVarietyOpts(v('crop'), v('variety')) + '</select>'
+    + '<div id="smerr-hf-variety" style="display:none;color:#C62828;font-size:.78rem;margin-top:4px;"></div></div>'
     + '<div class="form-group"><label>Parental Seed Variety <span style="color:#F44336">*</span></label>'
     + App.msRender('hf-ptype', ['Male', 'Female'], false, '', App.smHybridParentType, 'Parent')
     + '<div id="smerr-hf-ptype" style="display:none;color:#C62828;font-size:.78rem;margin-top:4px;"></div></div>'
-    + App._hfParentField('Male Parent Variety', 'hf-male', ptypes.indexOf('Male') > -1, v('maleParent'))
-    + App._hfParentField('Female Parent Variety', 'hf-female', ptypes.indexOf('Female') > -1, v('femaleParent'))
+    + App._hfParentField('Male Parent Variety', 'hf-male', ptypes.indexOf('Male') > -1, v('maleParent'), v('crop'))
+    + App._hfParentField('Female Parent Variety', 'hf-female', ptypes.indexOf('Female') > -1, v('femaleParent'), v('crop'))
     + App._smFld('Area (Hectare)', 'hf-area', 'number', null, v('area'), true, 'e.g. 25')
     + App._smFld('Society Name', 'hf-society', 'select', societies, v('society'), true, '', ' onchange="App.smHybridSocietyChange()"')
     + App._smFld('Society Mobile Number', 'hf-mobile', 'text', null, v('societyMobile'), false, 'Fetched from society', ' readonly style="background:#f5f5f5;color:#1B5E20;font-weight:600;"')

@@ -725,14 +725,16 @@ App.smVarietyList = function () {
   var rows = SM.varieties;
   return '<div class="page-header"><h1>Variety Master Mapping</h1><p>Manage seed varieties</p></div>'
     + '<div class="card"><div class="card-header"><h3>Varieties (' + rows.length + ')</h3>'
-    + '<button class="btn btn-primary btn-sm" onclick="App.state.sm.editId=null;App.state.sm.formMode=\'add\';App.navigate(\'sm-variety-form\')"><span class="material-icons">add</span> Create Variety</button>'
+    + '<button class="btn btn-primary btn-sm" onclick="App.state.sm.editId=null;App.state.sm.formMode=\'add\';App.state.sm.vfDraft=null;App.navigate(\'sm-variety-form\')"><span class="material-icons">add</span> Create Variety</button>'
     + '</div><div class="card-body" style="padding:0;"><div class="table-wrap"><table>'
-    + '<thead><tr><th>Sr.</th><th>Season</th><th>Crop Code</th><th>Crop Name</th><th>Variety Code</th><th>Variety Name</th><th>Description</th><th>Status</th><th>Created</th><th>Action</th></tr></thead><tbody>'
+    + '<thead><tr><th>Sr.</th><th>Seed Type</th><th>Season</th><th>Crop Code</th><th>Crop Name</th><th>Variety Code</th><th>Variety Name</th><th>Description</th><th>Status</th><th>Created</th><th>Action</th></tr></thead><tbody>'
     + rows.map(function (r, i) {
-      return '<tr><td>' + (i + 1) + '</td><td>' + App._smSeasonName(r.season) + '</td><td>' + App._smCropCode(r.crop) + '</td><td>' + r.crop + '</td><td>' + r.code + '</td><td><b>' + r.name + '</b></td><td style="font-size:0.78rem;max-width:150px;">' + (r.desc || '') + '</td>'
+      var hy = r.seedType === 'Hybrid Seed';
+      return '<tr><td>' + (i + 1) + '</td><td><span class="badge ' + (hy ? 'badge-purple' : 'badge-info') + '">' + (r.seedType || 'Breeder Seed') + '</span></td><td>' + App._smSeasonName(r.season) + '</td><td>' + App._smCropCode(r.crop) + '</td><td>' + r.crop + '</td><td>' + r.code + '</td><td><b>' + r.name + '</b>'
+        + (hy ? '<div style="font-size:.72rem;color:#757575;">' + [r.maleParent ? 'Male: ' + r.maleParent : '', r.femaleParent ? 'Female: ' + r.femaleParent : ''].filter(Boolean).join(' | ') + '</div>' : '') + '</td><td style="font-size:0.78rem;max-width:150px;">' + (r.desc || '') + '</td>'
         + '<td>' + App._smBdg(r.status) + '</td><td style="font-size:0.78rem;">' + r.created + '</td>'
         + '<td><div class="action-btns">'
-        + '<button class="btn btn-outline btn-sm" title="Edit" onclick="App.state.sm.editId=\'' + r.id + '\';App.state.sm.formMode=\'edit\';App.navigate(\'sm-variety-form\')"><span class="material-icons" style="font-size:14px;">edit</span></button>'
+        + '<button class="btn btn-outline btn-sm" title="Edit" onclick="App.state.sm.editId=\'' + r.id + '\';App.state.sm.formMode=\'edit\';App.state.sm.vfDraft=null;App.navigate(\'sm-variety-form\')"><span class="material-icons" style="font-size:14px;">edit</span></button>'
         + '<button class="btn ' + (r.status === 'Active' ? 'btn-danger' : 'btn-success') + ' btn-sm" onclick="App.smToggleVariety(\'' + r.id + '\')">' + (r.status === 'Active' ? 'Deactivate' : 'Activate') + '</button>'
         + '</div></td></tr>';
     }).join('')
@@ -745,24 +747,100 @@ App.smToggleVariety = function (id) {
 App.smVarietyForm = function () {
   var mode = SM.formMode || 'add';
   var r = mode === 'edit' ? SM.varieties.find(function (v) { return v.id === SM.editId; }) : null;
+  // Draft keeps typed values when the Seed Type is switched (the form is re-rendered).
+  var dft = SM.vfDraft || {};
+  var seedType = dft.seedType || (r && r.seedType) || 'Breeder Seed';
+  var isHy = seedType === 'Hybrid Seed';
+  var val = function (k, def) { return dft[k] !== undefined ? dft[k] : (r && r[k] != null ? r[k] : (def || '')); };
+  var esc = function (x) { return String(x == null ? '' : x).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'); };
+  var req = ' <span style="color:#F44336">*</span>';
+  var errDiv = function (id) { return '<div id="vferr-' + id + '" style="display:none;color:#C62828;font-size:.78rem;margin-top:4px;"></div>'; };
+  // Crops of the chosen seed type (Crop Master); the saved crop stays selectable.
+  var crops = App._smCropsForSeason('').filter(function (c) { return (c.seedType || 'Breeder Seed') === seedType; }).map(function (c) { return c.name; });
+  if (isHy) ['Maize', 'Paddy', 'Bajra', 'Jowar', 'Cotton', 'Sunflower', 'Mustard', 'Tomato', 'Chilli'].forEach(function (c) { if (crops.indexOf(c) < 0) crops.push(c); });
+  var selCrop = val('crop');
+  if (selCrop && crops.indexOf(selCrop) < 0) crops.push(selCrop);
+  var cropOpts = crops.map(function (c) { return '<option value="' + esc(c) + '"' + (c === selCrop ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('');
+
+  var varietyHtml;
+  if (isHy) {
+    var types = App.msValues('vf-ptype');
+    if (!App.state._ms['vf-ptype']) { types = String(val('parentalType')).split(',').map(function (x) { return x.trim(); }).filter(Boolean); App.msSetValues('vf-ptype', types); }
+    var parent = function (label, id, key, show) {
+      return '<div class="form-group" id="' + id + '-wrap"' + (show ? '' : ' style="display:none;"') + '><label>' + label + req + '</label>'
+        + '<input class="form-control" id="' + id + '" value="' + esc(val(key)) + '" placeholder="Enter ' + label.toLowerCase() + '">' + errDiv(id) + '</div>';
+    };
+    varietyHtml = '<div class="form-group"><label>Hybrid Seed Variety' + req + '</label><input class="form-control" id="vf-hname" value="' + esc(val('name')) + '" placeholder="Enter hybrid seed variety" oninput="App._vfHybridCode()">' + errDiv('vf-hname') + '</div>'
+      + '<div class="form-group"><label>Variety Code</label><input class="form-control" id="vf-code" readonly value="' + esc(r && !dft.name ? r.code : App._vfCode(val('name'))) + '" placeholder="Auto-generated" style="background:#f5f5f5;"></div>'
+      + '<div class="form-group"><label>Parental Seed Variety' + req + '</label>' + App.msRender('vf-ptype', ['Male', 'Female'], false, '', App._vfParentTypes, 'Parent') + errDiv('vf-ptype') + '</div>'
+      + parent('Male Parent Variety', 'vf-male', 'maleParent', types.indexOf('Male') > -1)
+      + parent('Female Parent Variety', 'vf-female', 'femaleParent', types.indexOf('Female') > -1);
+  } else if (mode === 'edit') {
+    varietyHtml = '<div class="form-group"><label>Variety Name' + req + '</label><select class="form-control" id="vf-name"><option value="">Select Variety</option>' + App._smVarietyNameOpts(r ? r.name : '') + '</select></div>'
+      + '<div class="form-group"><label>Variety Code' + req + '</label><input class="form-control" id="vf-code" value="' + (r ? r.code : '') + '" placeholder="e.g. IR64" style="text-transform:uppercase;"></div>';
+  } else {
+    varietyHtml = '<div class="form-group"><label>Variety Name' + req + '</label>' + App._vfVarietyMs(selCrop) + App.msHint() + '</div>'
+      + '<div class="form-group"><label>Variety Code</label><input class="form-control" id="vf-code" readonly placeholder="Auto-generated" style="background:#f5f5f5;">'
+      + '<div style="font-size:0.72rem;color:#757575;margin-top:4px;">Generated from each variety name (e.g. IR-64 → IR64).</div></div>';
+  }
+  var status = val('status', 'Active');
   return '<div class="page-header"><h1>' + (mode === 'edit' ? 'Edit' : 'Create') + ' Variety</h1></div>'
     + '<div class="card"><div class="card-body">'
     + '<div class="form-section"><div class="form-section-title"><span class="material-icons">category</span> Variety Details</div>'
     + '<div class="form-grid">'
-    + '<div class="form-group"><label>Season <span style="color:#F44336">*</span></label><select class="form-control" id="vf-season"><option value="">Select</option>' + App._smSeasonOpts(r ? r.season : '') + '</select></div>'
-    + '<div class="form-group"><label>Crop <span style="color:#F44336">*</span></label><select class="form-control" id="vf-crop"' + (mode === 'edit' ? '' : ' onchange="App.onVfCropChange()"') + '><option value="">Select</option>' + App._smCropOpts('', r ? r.crop : '') + '</select></div>'
-    + (mode === 'edit'
-      ? '<div class="form-group"><label>Variety Name <span style="color:#F44336">*</span></label><select class="form-control" id="vf-name"><option value="">Select Variety</option>' + App._smVarietyNameOpts(r ? r.name : '') + '</select></div>'
-      + '<div class="form-group"><label>Variety Code <span style="color:#F44336">*</span></label><input class="form-control" id="vf-code" value="' + (r ? r.code : '') + '" placeholder="e.g. IR64" style="text-transform:uppercase;"></div>'
-      : '<div class="form-group"><label>Variety Name <span style="color:#F44336">*</span></label>' + App._vfVarietyMs('') + App.msHint() + '</div>'
-      + '<div class="form-group"><label>Variety Code</label><input class="form-control" id="vf-code" readonly placeholder="Auto-generated" style="background:#f5f5f5;">'
-      + '<div style="font-size:0.72rem;color:#757575;margin-top:4px;">Generated from each variety name (e.g. IR-64 → IR64).</div></div>')
-    + '<div class="form-group" style="grid-column:1/-1;"><label>Description</label><textarea class="form-control" id="vf-desc" rows="2">' + (r ? r.desc : '') + '</textarea></div>'
-    + '<div class="form-group"><label>Status</label><select class="form-control" id="vf-status"><option value="Active"' + (r && r.status === 'Active' ? ' selected' : '') + '>Active</option><option value="Inactive"' + (r && r.status === 'Inactive' ? ' selected' : '') + '>Inactive</option></select></div>'
+    + '<div class="form-group"><label>Seed Type' + req + '</label><select class="form-control" id="vf-seedtype" onchange="App.onVfSeedType(this.value)">'
+    + ['Breeder Seed', 'Hybrid Seed'].map(function (t) { return '<option' + (t === seedType ? ' selected' : '') + '>' + t + '</option>'; }).join('') + '</select></div>'
+    + '<div class="form-group"><label>Season' + req + '</label><select class="form-control" id="vf-season"><option value="">Select</option>' + App._smSeasonOpts(val('season')) + '</select></div>'
+    + '<div class="form-group"><label>Crop' + req + '</label><select class="form-control" id="vf-crop"' + (mode === 'edit' || isHy ? '' : ' onchange="App.onVfCropChange()"') + '><option value="">' + (crops.length ? 'Select' : 'No ' + seedType + ' crop in Crop Master') + '</option>' + cropOpts + '</select></div>'
+    + varietyHtml
+    + '<div class="form-group" style="grid-column:1/-1;"><label>Description</label><textarea class="form-control" id="vf-desc" rows="2">' + esc(val('desc')) + '</textarea></div>'
+    + '<div class="form-group"><label>Status</label><select class="form-control" id="vf-status"><option value="Active"' + (status === 'Active' ? ' selected' : '') + '>Active</option><option value="Inactive"' + (status === 'Inactive' ? ' selected' : '') + '>Inactive</option></select></div>'
     + '</div></div>'
-    + '<div class="form-actions"><button class="btn btn-gray" onclick="App.navigate(\'sm-variety\')"><span class="material-icons">close</span> Cancel</button>'
+    + '<div class="form-actions"><button class="btn btn-gray" onclick="App.state.sm.vfDraft=null;App.navigate(\'sm-variety\')"><span class="material-icons">close</span> Cancel</button>'
     + '<button class="btn btn-primary" onclick="App.smSaveVariety()"><span class="material-icons">save</span> Save</button></div>'
     + '</div></div>';
+};
+// Seed Type changed: keep season / description / status, reset the crop and variety part.
+App.onVfSeedType = function (t) {
+  var g = function (id) { var e = document.getElementById(id); return e ? e.value : ''; };
+  SM.vfDraft = { seedType: t, season: g('vf-season'), desc: g('vf-desc'), status: g('vf-status'), crop: '', name: '', maleParent: '', femaleParent: '', parentalType: '' };
+  App.msReset('vf-name'); App.msReset('vf-ptype');
+  App.render();
+};
+App._vfHybridCode = function () {
+  var n = document.getElementById('vf-hname'), c = document.getElementById('vf-code');
+  if (n && c) c.value = App._vfCode(n.value);
+};
+// Parental Seed Variety (Male / Female multi-select): show the ticked parent text box(es).
+App._vfParentTypes = function (arr) {
+  [['Male', 'vf-male-wrap'], ['Female', 'vf-female-wrap']].forEach(function (x) {
+    var w = document.getElementById(x[1]); if (w) w.style.display = arr.indexOf(x[0]) > -1 ? '' : 'none';
+  });
+};
+// Hybrid variety save (one record).
+App._vfSaveHybrid = function () {
+  var g = function (id) { var e = document.getElementById(id); return e ? String(e.value || '').trim() : ''; };
+  var err = function (id, m) { var e = document.getElementById('vferr-' + id); if (e) { e.textContent = m || ''; e.style.display = m ? 'block' : 'none'; } };
+  ['vf-hname', 'vf-ptype', 'vf-male', 'vf-female'].forEach(function (id) { err(id, ''); });
+  var season = g('vf-season'), crop = g('vf-crop'), name = g('vf-hname'), types = App.msValues('vf-ptype');
+  var hasM = types.indexOf('Male') > -1, hasF = types.indexOf('Female') > -1;
+  var male = hasM ? g('vf-male') : '', female = hasF ? g('vf-female') : '';
+  var editId = SM.formMode === 'edit' ? SM.editId : null;
+  var others = SM.varieties.filter(function (v) { return v.id !== editId; });
+  name = name || 'Hybrid Variety';
+  var base = App._vfCode(name) || 'VAR', code = base, k = 2;
+  var taken = others.map(function (v) { return v.code; });
+  while (taken.indexOf(code) !== -1) code = base + '-' + (k++);
+  var data = { seedType: 'Hybrid Seed', name: name, code: code, crop: crop, season: season, parentalType: types.join(', '), maleParent: male, femaleParent: female, desc: g('vf-desc'), status: g('vf-status') || 'Active' };
+  if (editId) {
+    Object.assign(SM.varieties.find(function (v) { return v.id === editId; }), data);
+    App.showToast('Variety updated successfully.');
+  } else {
+    SM.varieties.push(Object.assign({ id: App._smNextId(SM.varieties, 'VAR-'), created: new Date().toISOString().split('T')[0] }, data));
+    App.showToast('Hybrid variety created successfully.');
+  }
+  App.msReset('vf-ptype'); SM.vfDraft = null;
+  App.navigate('sm-variety');
 };
 // ── Create Variety: crop-wise multi-select of variety names ──
 // Code generated from a name: "IR-64" → "IR64", "Pusa Bold" → "PUSABOLD".
@@ -789,35 +867,30 @@ App.onVfCropChange = function () {
 
 App.smSaveVariety = function () {
   var g = function (id) { var e = document.getElementById(id); return e ? e.value.trim() : ''; };
+  if (g('vf-seedtype') === 'Hybrid Seed') return App._vfSaveHybrid();
+  SM.vfDraft = null;
   if (SM.formMode !== 'edit') {
     // Add: one Variety Master record per selected variety, same season / crop / description / status.
     var s = g('vf-season'), c = g('vf-crop'), names = App.msValues('vf-name');
-    if (!s || !c || !names.length) { alert('Please fill all required fields.\nSelect at least one Variety.'); return; }
     var taken = SM.varieties.map(function (v) { return v.code; });
-    var dupName = names.filter(function (n) { return SM.varieties.some(function (v) { return v.name === n && v.crop === c; }); });
-    if (dupName.length) { alert('Already exists under ' + c + ': ' + dupName.join(', ')); return; }
     var today = new Date().toISOString().split('T')[0];
     names.forEach(function (n) {
       // Keep codes unique: add a number if the generated code is already used.
       var base = App._vfCode(n) || 'VAR', code = base, k = 2;
       while (taken.indexOf(code) !== -1) code = base + '-' + (k++);
       taken.push(code);
-      SM.varieties.push({ id: App._smNextId(SM.varieties, 'VAR-'), name: n, code: code, crop: c, season: s, desc: g('vf-desc'), status: g('vf-status') || 'Active', created: today });
+      SM.varieties.push({ id: App._smNextId(SM.varieties, 'VAR-'), seedType: 'Breeder Seed', name: n, code: code, crop: c, season: s, desc: g('vf-desc'), status: g('vf-status') || 'Active', created: today });
     });
     App.msReset('vf-name');
-    App.showToast(names.length > 1 ? names.length + ' varieties created successfully.' : 'Variety created successfully.');
+    App.showToast(names.length > 1 ? names.length + ' varieties created successfully.' : 'Variety saved successfully.');
     App.navigate('sm-variety');
     return;
   }
   var season = g('vf-season'), crop = g('vf-crop'), name = g('vf-name'), code = g('vf-code').toUpperCase();
-  if (!season || !crop || !name || !code) { alert('Please fill all required fields.'); return; }
-  // Duplicate checks
-  var existing = SM.varieties.filter(function (v) { return v.id !== SM.editId; });
-  if (existing.some(function (v) { return v.code === code; })) { alert('Variety Code must be unique. "' + code + '" already exists.'); return; }
-  if (existing.some(function (v) { return v.name === name && v.crop === crop; })) { alert('Variety "' + name + '" already exists under ' + crop + '.'); return; }
+
   if (SM.formMode === 'edit') {
     var r = SM.varieties.find(function (v) { return v.id === SM.editId; });
-    if (r) { r.season = season; r.crop = crop; r.name = name; r.code = code; r.desc = g('vf-desc'); r.status = g('vf-status'); }
+    if (r) { r.seedType = 'Breeder Seed'; r.parentalType = ''; r.maleParent = ''; r.femaleParent = ''; r.season = season; r.crop = crop; r.name = name; r.code = code; r.desc = g('vf-desc'); r.status = g('vf-status'); }
     App.showToast('Variety updated successfully.');
   } else {
     SM.varieties.push({ id: App._smNextId(SM.varieties, 'VAR-'), name: name, code: code, crop: crop, season: season, desc: g('vf-desc'), status: g('vf-status') || 'Active', created: new Date().toISOString().split('T')[0] });

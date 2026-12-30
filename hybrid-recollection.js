@@ -151,12 +151,26 @@
     var f = F(); if (!f) return; f[k] = v;
     if (k === 'maleQty' || k === 'femaleQty') App.hrcRefreshAvail();
   };
+  var cropVarieties = function (crop, current) {
+    if (!crop) return current ? [current] : [];
+    var list = App.varietiesForCrop ? App.varietiesForCrop(crop).slice() : [];
+    App.hrcVarieties('', crop).forEach(function (x) { if (list.indexOf(x) < 0) list.push(x); });
+    if (current && list.indexOf(current) < 0) list.unshift(current);
+    return list;
+  };
   App.hrcPick = function (k, v) {          // dropdown change: update dependants, re-render
     var f = F(); if (!f) return;
     f[k] = v;
-    if (k === 'season' || k === 'crop') { f.variety = ''; }
+    if (k === 'season') { f.variety = ''; }
+    if (k === 'crop') {
+      // New crop: clear the variety and any parent that is not a variety of this crop.
+      var cv = cropVarieties(v, '');
+      f.variety = '';
+      if (cv.indexOf(f.maleParent) < 0) f.maleParent = '';
+      if (cv.indexOf(f.femaleParent) < 0) f.femaleParent = '';
+    }
     if (k === 'variety') {
-      // Typed variety: use the stock spelling when it matches; parental details come from that allocation (editable).
+      // Picked variety: if it is in the society stock, the parental details come from that allocation (editable).
       var match = App.hrcMatchVariety(v, f.season, f.crop);
       f.variety = match || v;
       var a = match ? App.hrcAllocs().filter(function (x) { return x.variety === match; })[0] : null;
@@ -244,7 +258,7 @@
     var n = nodeOf(f.district, f.block);
     var parentBox = function (label, key, wrap, show) {
       return '<div class="form-group" id="' + wrap + '"' + (show ? '' : ' style="display:none;"') + '><label>' + label + req + '</label>'
-        + '<input class="form-control" value="' + esc(f[key]) + '" placeholder="Enter ' + label.toLowerCase() + '" oninput="App.hrcSet(\'' + key + '\',this.value)">' + err(key) + '</div>';
+        + '<select class="form-control" onchange="App.hrcPick(\'' + key + '\',this.value)">' + opts(cropVarieties(f.crop, f[key]), f[key], f.crop ? 'Select...' : 'Select Crop first') + '</select>' + err(key) + '</div>';
     };
     var avail = availText(f, isEdit ? App.state.hrcSelId : null);
     var inStock = !!App.hrcMatchVariety(f.variety, f.season, f.crop);
@@ -265,8 +279,8 @@
       + section('grass', 'Hybrid Seed Details',
         ro('Procurement Year', f.finYear)
         + sel('Season', 'season', seasons, 'Select...', true)
-        + '<div class="form-group"><label>Crop' + req + '</label><input class="form-control" value="' + esc(f.crop) + '" placeholder="Enter crop name" onchange="App.hrcPick(\'crop\',this.value.trim())">' + err('crop') + '</div>'
-        + '<div class="form-group"><label>Hybrid Seed Variety' + req + '</label><input class="form-control" value="' + esc(f.variety) + '" placeholder="Enter hybrid seed variety" onchange="App.hrcPick(\'variety\',this.value.trim())">'
+        + sel('Crop', 'crop', App._hfCrops ? App._hfCrops(f.crop) : [f.crop].filter(Boolean), 'Select...', true)
+        + '<div class="form-group"><label>Hybrid Seed Variety' + req + '</label><select class="form-control" onchange="App.hrcPick(\'variety\',this.value)">' + opts(cropVarieties(f.crop, f.variety), f.variety, f.crop ? 'Select...' : 'Select Crop first') + '</select>'
         + err('variety') + '</div>'
         + '<div class="form-group"><label>Parental Seed Variety' + req + '</label>' + App.msRender('hrc-ptype', ['Male', 'Female'], false, '', App.hrcParentTypes, 'Parent') + err('ptype') + '</div>'
         + parentBox('Male Parent Variety', 'maleParent', 'hrc-male-wrap', types.indexOf('Male') > -1)
